@@ -87,11 +87,19 @@ Next.js middleware refreshes the session cookie and redirects unauthenticated us
 ```ts
 type ID = string;
 
+interface Category {
+  id: ID;
+  name: string;            // "Teh", "Jus", ...
+  productCount: number;    // computed
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface Product {
   id: ID;
   name: string;
   size: string;            // "180 ml"
-  category: string;
+  category: { id: ID; name: string };
   unitsPerDus: number;
   pricePerDus: number;     // rupiah
   minStockDus: number;
@@ -122,7 +130,7 @@ interface Store {
   id: ID;
   name: string;
   area: string;
-  phone: string | null;
+  phone: string | null;    // digits only, e.g. "081200001101"
   notes: string | null;
   // computed:
   outstanding: number;     // unpaid bon total, rupiah
@@ -134,7 +142,7 @@ type OrderStatus = "confirmed" | "delivered" | "cancelled";
 
 interface OrderItem {
   productId: ID;
-  productName: string;     // snapshot for display
+  productName: string;     // current product name (only the price is frozen)
   productSize: string;
   qtyDus: number;
   pricePerDus: number;     // price frozen at order time
@@ -183,10 +191,24 @@ interface Shortage { productId: ID; productName: string; need: number; have: num
 
 ---
 
-## 4. Products & stock
+## 4. Categories, products & stock
+
+### `GET /categories`
+For the product form dropdown and the stock-screen filter. Sorted by `name`.
+→ `{ data: Category[] }`
+
+### `POST /categories`
+```json
+{ "name": "Teh" }
+```
+`name` required, unique case-insensitively → else `409 CONFLICT` "Kategori dengan nama ini sudah ada."
+→ `201` `{ data: Category }`
+
+### `PATCH /categories/:id`
+Rename. Same rules as create. → `200` `{ data: Category }`
 
 ### `GET /products`
-Query: `q` (search name/size/category), `category`, `lowStock=true`.
+Query: `q` (search name/size/category name), `categoryId`, `lowStock=true`.
 Returns `Product[]` (not paginated; catalog is small). Sorted by `name`.
 
 ### `GET /products/:id`
@@ -198,14 +220,14 @@ Replaces `addProduct`.
 {
   "name": "Teh Gelas Melati",
   "size": "180 ml",
-  "category": "Teh",
+  "categoryId": "uuid",
   "unitsPerDus": 24,
   "pricePerDus": 21000,
   "minStockDus": 20,
   "initialStockDus": 60
 }
 ```
-Rules: `name` non-empty (trimmed); `unitsPerDus`, `pricePerDus` integers > 0; `minStockDus`, `initialStockDus` integers ≥ 0. If `initialStockDus > 0` an `initial` movement is written in the same transaction.
+Rules: `name` non-empty (trimmed); `categoryId` must exist; `unitsPerDus`, `pricePerDus` integers > 0; `minStockDus`, `initialStockDus` integers ≥ 0. Same `name` + `size` as an existing product (case-insensitive) → `409 CONFLICT` "Produk dengan nama dan ukuran ini sudah ada." If `initialStockDus > 0` an `initial` movement is written in the same transaction.
 → `201` `{ data: Product }`
 
 ### `PATCH /products/:id`
@@ -249,7 +271,36 @@ Replaces `addStore` (also used inline from the new-order drawer).
 { "name": "Warung Barokah", "area": "Gang Melati", "phone": null, "notes": null }
 ```
 `name` required, unique case-insensitively → else `409 CONFLICT` "Toko dengan nama ini sudah ada."
+`phone` optional. The server strips spaces, dashes and `+` and converts a leading `62` to `0`, then stores digits only (8–15 digits, e.g. `0812-0000-1101` → `081200001101`). Anything else → `400 VALIDATION_ERROR` "Nomor telepon tidak valid." FE formats it for display.
 → `201` `{ data: Store }`
+
+---
+
+## 5b. Audit log
+
+Every create/update of a category, product or store is recorded with who changed it and the before/after values.
+
+### `GET /audit-log`
+Query: `entity` (`category` | `product` | `store`), `entityId`, `from`, `to`, pagination. Newest first.
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "entity": "product",
+      "entityId": "uuid",
+      "action": "update",
+      "changes": { "pricePerDus": { "from": 21000, "to": 22000 } },
+      "changedBy": { "id": "uuid", "name": "Owner" },
+      "changedAt": "2026-11-25T03:00:00.000Z"
+    }
+  ],
+  "meta": { "page": 1, "pageSize": 50, "total": 3 }
+}
+```
+`action` is `create` or `update`. For `create`, every field is listed with `from: null`.
+
+Products, stores and categories also carry `createdBy` / `updatedBy` (`{ id, name } | null`) in their responses.
 
 ---
 
@@ -374,24 +425,11 @@ All home-screen numbers in one call (replaces the `useMemo` in `home-screen.tsx`
 2. **Multi-business** — assumes one business (BYN). If several, every table gets a `business_id` scoped by Supabase RLS.
 3. **Edit/delete** — no delete for products, stores, orders, or payment entries (matches today's UI). Mistakes are fixed with stock adjustments / cancel. Want `PATCH /stores/:id` or reversing a payment entry?
 4. **Assistant** — `/api/chat` (FastAPI chatbot proxy) is separate, not in this contract.
-5. **Demo reset** — `resetDemo` becomes a dev-only `POST /dev/seed`, disabled in production.
+5. **Demo reset** — `lib/seed.ts` is ported to `npm run db:seed` (dev/staging). `resetDemo` becomes a dev-only `POST /dev/seed` that runs the same script; returns `404` in production.
 6. **Realtime** — not in v1. FE refetches after each mutation (or uses Supabase Realtime later).
 
 ---
 
-## 10. Data model preview (for approval, built after sign-off)
+## 10. Data model
 
-Postgres on Supabase, managed with Drizzle migrations.
-
-| Table | Key columns |
-|---|---|
-| `profiles` | `id` (= `auth.users.id`), `name`, `role` |
-| `products` | `id`, `name`, `size`, `category`, `units_per_dus`, `price_per_dus`, `min_stock_dus`, timestamps |
-| `stock_movements` | `id`, `product_id`, `type` enum, `qty_dus` (signed), `order_id?`, `note?`, `created_by`, `created_at` — append-only ledger, stock = `SUM(qty_dus)` |
-| `stores` | `id`, `name` (unique on `lower(name)`), `area`, `phone?`, `notes?`, timestamps |
-| `orders` | `id`, `store_id`, `delivery_date` (date), `status` enum, `created_at`, `delivered_at?`, `cancelled_at?` |
-| `order_items` | `order_id`, `product_id`, `qty_dus`, `price_per_dus` — PK (`order_id`, `product_id`) |
-| `payments` | `id`, `order_id` (unique), `store_id`, `method` enum, `amount`, `created_at` |
-| `payment_entries` | `id`, `payment_id`, `amount`, `paid_at`, `created_by` |
-
-All money/qty columns are `integer` (rupiah fits easily). Stock and outstanding are computed by query (optionally a view), never stored, so they can't drift.
+See [`DB_SCHEMA.md`](./DB_SCHEMA.md) for the full table design (draft).
