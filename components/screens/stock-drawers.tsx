@@ -26,9 +26,7 @@ export function ProductDrawer({ isOpen, onOpenChange, product }: { isOpen: boole
 function FormDrawerShell({ isOpen, onOpenChange, product }: { isOpen: boolean; onOpenChange: (o: boolean) => void; product?: Product }) {
   const { addProduct, updateProduct } = useStore();
   const [name, setName] = useState(product?.name ?? "");
-  const [size, setSize] = useState(product?.size ?? "");
   const [category, setCategory] = useState(product?.category ?? "");
-  const [unitsPerDus, setUnits] = useState(product?.unitsPerDus ?? 24);
   const [pricePerDus, setPrice] = useState<number>(product?.pricePerDus ?? NaN);
   const [minStockDus, setMin] = useState(product?.minStockDus ?? 10);
   const [initial, setInitial] = useState<number>(0);
@@ -41,22 +39,16 @@ function FormDrawerShell({ isOpen, onOpenChange, product }: { isOpen: boolean; o
       description={product ? undefined : "Stok awal dicatat sebagai pergerakan stok pertama."}
       submitLabel={product ? "Simpan" : "Tambah produk"}
       onSubmit={() => {
-        const input = { name, size: size.trim(), category: category.trim() || "Lainnya", unitsPerDus, pricePerDus, minStockDus };
+        const input = { name, size: product?.size ?? "", category: category.trim() || "Lainnya", unitsPerDus: product?.unitsPerDus ?? 24, pricePerDus, minStockDus };
         const r = product ? updateProduct(product.id, input) : addProduct(input, initial);
         if (r.ok) toast.success(product ? "Produk diperbarui" : "Produk ditambahkan", { description: name });
         return r;
       }}
     >
       <Input label="Nama produk" placeholder="mis. Teh Gelas Melati" value={name} onChange={setName} isRequired autoFocus={!product} />
-      <div className="grid grid-cols-2 gap-3">
-        <Input label="Ukuran" placeholder="180 ml" value={size} onChange={setSize} />
-        <Input label="Kategori" placeholder="Teh" value={category} onChange={setCategory} />
-      </div>
+      <Input label="Kategori" placeholder="Teh" value={category} onChange={setCategory} />
       <NumberField label="Harga per dus" value={pricePerDus} onChange={(v) => setPrice(num(v))} minValue={0} step={500} formatOptions={RUPIAH} hideSteppers isRequired />
-      <div className="grid grid-cols-2 gap-3">
-        <NumberField label="Isi per dus (gelas)" value={unitsPerDus} onChange={(v) => setUnits(num(v))} minValue={1} />
-        <NumberField label="Stok minimum (dus)" value={minStockDus} onChange={(v) => setMin(num(v))} minValue={0} />
-      </div>
+      <NumberField label="Stok minimum (dus)" value={minStockDus} onChange={(v) => setMin(num(v))} minValue={0} />
       {!product ? (
         <NumberField label="Stok awal (dus)" value={initial} onChange={(v) => setInitial(num(v))} minValue={0} hint="Isi 0 jika belum ada stok." />
       ) : null}

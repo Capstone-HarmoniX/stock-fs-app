@@ -11,6 +11,7 @@ import {
   recordStorePayment,
   remaining,
   stockByProduct,
+  stockStatus,
   totalOutstanding,
   type Ctx,
 } from "./domain.ts";
@@ -101,6 +102,13 @@ test("pembayaran toko dibagi ke bon terlama lebih dulu", () => {
   }
   st = unwrap(recordStorePayment(st, storeId, 150000, c));
   assert.deepEqual(st.payments.map(remaining), [0, 50000]);
+});
+
+test("status stok: aman di atas minimum, menipis di bawah, habis di 0", () => {
+  assert.equal(stockStatus(15, 10), "aman");
+  assert.equal(stockStatus(10, 10), "aman", "sama dengan minimum masih aman");
+  assert.equal(stockStatus(5, 10), "menipis");
+  assert.equal(stockStatus(0, 10), "habis");
 });
 
 test("hitung ulang stok menyimpan selisih", () => {

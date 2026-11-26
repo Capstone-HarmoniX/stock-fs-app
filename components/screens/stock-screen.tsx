@@ -9,6 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { ProductDrawer } from "@/components/screens/stock-drawers";
+import { stockStatus, type StockStatus } from "@/lib/domain";
 import { formatDus, formatNumber, formatRupiah } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
 import type { Product } from "@/lib/types";
@@ -17,7 +18,13 @@ interface StockRow {
   product: Product;
   stock: number;
   reserved: number;
-  low: boolean;
+  status: StockStatus;
+}
+
+function StatusChip({ status }: { status: StockStatus }) {
+  if (status === "habis") return <Chip color="rose" variant="caption">Habis</Chip>;
+  if (status === "menipis") return <Chip color="orange" variant="caption">Menipis</Chip>;
+  return <Chip color="lime" variant="caption">Aman</Chip>;
 }
 
 const col = columnHelper<StockRow>();
@@ -25,12 +32,7 @@ const columns = col.columns([
   col.accessor((r) => r.product.name, {
     id: "name",
     header: "Produk",
-    cell: (c) => (
-      <span className="flex flex-col">
-        <span className="text-body-medium text-text-primary">{c.row.original.product.name}</span>
-        <span className="text-body-2-regular text-text-tertiary">{c.row.original.product.size}</span>
-      </span>
-    ),
+    cell: (c) => <span className="text-body-medium text-text-primary">{c.row.original.product.name}</span>,
   }),
   col.accessor((r) => r.product.category, { id: "category", header: "Kategori" }),
   col.accessor((r) => r.product.pricePerDus, { id: "price", header: "Harga/dus", cell: (c) => formatRupiah(c.getValue()), meta: { align: "end" } }),
@@ -41,10 +43,10 @@ const columns = col.columns([
     cell: (c) => <span className="text-body-semibold text-text-primary">{formatNumber(c.getValue())}</span>,
     meta: { align: "end" },
   }),
-  col.accessor((r) => Number(r.low), {
+  col.accessor((r) => r.status, {
     id: "status",
     header: "Status",
-    cell: (c) => (c.row.original.low ? <Chip color="rose" variant="caption">Menipis</Chip> : <Chip color="lime" variant="caption">Aman</Chip>),
+    cell: (c) => <StatusChip status={c.getValue()} />,
   }),
 ]);
 
@@ -52,14 +54,14 @@ export function StockScreen() {
   const { state } = useStore();
   const { stock, reserved } = useLookups();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "low">("all");
+  const [filter, setFilter] = useState<"all" | "menipis" | "habis">("all");
   const [adding, setAdding] = useState(false);
 
   const all = useMemo<StockRow[]>(
     () =>
       state.products.map((p) => {
         const s = stock.get(p.id) ?? 0;
-        return { product: p, stock: s, reserved: reserved.get(p.id) ?? 0, low: s < p.minStockDus };
+        return { product: p, stock: s, reserved: reserved.get(p.id) ?? 0, status: stockStatus(s, p.minStockDus) };
       }),
     [state.products, stock, reserved],
   );
@@ -67,11 +69,12 @@ export function StockScreen() {
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all
-      .filter((r) => (filter === "low" ? r.low : true))
-      .filter((r) => !q || `${r.product.name} ${r.product.size} ${r.product.category}`.toLowerCase().includes(q));
+      .filter((r) => (filter === "all" ? true : r.status === filter))
+      .filter((r) => !q || `${r.product.name} ${r.product.category}`.toLowerCase().includes(q));
   }, [all, filter, query]);
 
-  const lowCount = all.filter((r) => r.low).length;
+  const lowCount = all.filter((r) => r.status === "menipis").length;
+  const emptyCount = all.filter((r) => r.status === "habis").length;
   const total = all.reduce((s, r) => s + r.stock, 0);
   const noProducts = state.products.length === 0;
 
@@ -88,10 +91,11 @@ export function StockScreen() {
         <SegmentedControl
           aria-label="Saring stok"
           selectedKeys={new Set([filter])}
-          onSelectionChange={(k) => { const v = [...k][0]; if (v) setFilter(v as "all" | "low"); }}
+          onSelectionChange={(k) => { const v = [...k][0]; if (v) setFilter(v as "all" | "menipis" | "habis"); }}
         >
           <SegmentedControlItem id="all">Semua</SegmentedControlItem>
-          <SegmentedControlItem id="low">Menipis ({lowCount})</SegmentedControlItem>
+          <SegmentedControlItem id="menipis">Menipis ({lowCount})</SegmentedControlItem>
+          <SegmentedControlItem id="habis">Habis ({emptyCount})</SegmentedControlItem>
         </SegmentedControl>
       </div>
 
@@ -103,12 +107,12 @@ export function StockScreen() {
         rowHref={(r) => `/stok/${r.product.id}`}
         defaultSort={[{ id: "status", desc: true }]}
         mobile={(r) => ({
-          title: <>{r.product.name} <span className="text-text-tertiary">{r.product.size}</span></>,
+          title: r.product.name,
           subtitle: `${r.product.category} · ${formatRupiah(r.product.pricePerDus)}/dus${r.reserved ? ` · dipesan ${r.reserved}` : ""}`,
           trailing: (
             <>
               <span className="text-headline-semibold text-text-primary tabular-nums">{formatNumber(r.stock)}</span>
-              {r.low ? <Chip color="rose" variant="caption">Menipis</Chip> : <span className="text-caption-1-regular text-text-tertiary">dus</span>}
+              <StatusChip status={r.status} />
             </>
           ),
         })}

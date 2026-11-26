@@ -77,6 +77,14 @@ export function lowStockProducts(state: AppState): Product[] {
   return state.products.filter((p) => (stock.get(p.id) ?? 0) < p.minStockDus);
 }
 
+export type StockStatus = "aman" | "menipis" | "habis";
+
+export function stockStatus(stock: number, minStockDus: number): StockStatus {
+  if (stock === 0) return "habis";
+  if (stock < minStockDus) return "menipis";
+  return "aman";
+}
+
 /* ---------------------------------------------------------------- products */
 
 export interface ProductInput {

@@ -37,7 +37,7 @@ function demoAnswer(state: AppState, question: string): string {
     return `Stok menipis:\n${low.map((p) => `• ${p.name}: ${formatDus(stock.get(p.id) ?? 0)} (minimum ${p.minStockDus})`).join("\n")}`;
   }
   const product = state.products.find((p) => q.includes(p.name.toLowerCase()));
-  if (product) return `Stok ${product.name} ${product.size} saat ini ${formatDus(stock.get(product.id) ?? 0)}.`;
+  if (product) return `Stok ${product.name} saat ini ${formatDus(stock.get(product.id) ?? 0)}.`;
   if (q.includes("stok")) return "Sebutkan nama produknya, misalnya “stok Minuman Jeruk tinggal berapa?”.";
   return "Maaf, data untuk pertanyaan itu tidak tersedia di aplikasi.";
 }

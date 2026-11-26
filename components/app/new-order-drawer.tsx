@@ -38,6 +38,21 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
 
   const [storeId, setStoreId] = useState<Key | null>(defaultStoreId ?? null);
   const [storeQuery, setStoreQuery] = useState(defaultStoreId ? state.stores.find((s) => s.id === defaultStoreId)?.name ?? "" : "");
+
+  function pickStore(k: Key | null) {
+    setStoreId(k);
+    // Keep the field text and the selection the same thing: picking from the
+    // list shows that store's name, typing clears the selection.
+    if (k != null) setStoreQuery(state.stores.find((s) => s.id === k)?.name ?? "");
+    setError(null);
+  }
+
+  function typeStore(text: string) {
+    setStoreQuery(text);
+    const exact = state.stores.find((s) => s.name.toLowerCase() === text.trim().toLowerCase());
+    if (exact) setStoreId(exact.id);
+    else if (storeId != null) setStoreId(null);
+  }
   const [day, setDay] = useState(days[0]);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [query, setQuery] = useState("");
@@ -46,13 +61,13 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
   const lines = state.products.filter((p) => (qty[p.id] ?? 0) > 0);
   const totalDus = lines.reduce((s, p) => s + qty[p.id], 0);
   const totalRp = lines.reduce((s, p) => s + qty[p.id] * p.pricePerDus, 0);
-  const shown = state.products.filter((p) => `${p.name} ${p.size} ${p.category}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = state.products.filter((p) => `${p.name} ${p.category}`.toLowerCase().includes(query.trim().toLowerCase()));
   const typedNewStore = storeQuery.trim() && !state.stores.some((s) => s.name.toLowerCase() === storeQuery.trim().toLowerCase());
 
   function addTypedStore() {
     const r = addStore({ name: storeQuery.trim(), area: "" });
     if (!r.ok) return setError(r.error);
-    setStoreId(r.value.store.id);
+    pickStore(r.value.store.id);
     toast.success("Toko ditambahkan", { description: r.value.store.name });
   }
 
@@ -80,9 +95,9 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
               leadingIcon={RiStore2Line}
               defaultItems={state.stores}
               selectedKey={storeId}
-              onSelectionChange={(k) => { setStoreId(k); setError(null); }}
+              onSelectionChange={pickStore}
               inputValue={storeQuery}
-              onInputChange={setStoreQuery}
+              onInputChange={typeStore}
               allowsCustomValue
               emptyMessage="Toko belum ada"
               menuTrigger="focus"
@@ -90,7 +105,6 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
               {(s) => (
                 <ComboBoxItem id={s.id} textValue={s.name}>
                   <span className="truncate">{s.name}</span>
-                  <span className="truncate text-body-2-regular text-text-tertiary">{s.area}</span>
                 </ComboBoxItem>
               )}
             </ComboBox>
@@ -130,7 +144,7 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
                 return (
                   <li key={p.id} className="flex items-center gap-3 py-2.5">
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-body-medium text-text-primary">{p.name} <span className="text-text-tertiary">{p.size}</span></span>
+                      <span className="truncate text-body-medium text-text-primary">{p.name}</span>
                       <span className={over ? "text-body-2-medium text-text-error-primary" : "text-body-2-regular text-text-secondary"}>
                         {over ? `Melebihi stok tersedia (${available} dus)` : `Tersedia ${formatDus(Math.max(0, available))} · ${formatRupiah(p.pricePerDus)}`}
                       </span>

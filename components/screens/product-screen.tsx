@@ -7,6 +7,7 @@ import { Button } from "@/components/base/buttons/button";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
 import { AdjustDrawer, ProductDrawer, StockInDrawer } from "@/components/screens/stock-drawers";
+import { stockStatus } from "@/lib/domain";
 import { formatDateTime, formatDus, formatNumber, formatRupiah } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
 import type { MovementType, StockMovement } from "@/lib/types";
@@ -52,7 +53,7 @@ export function ProductScreen({ id }: { id: string }) {
 
   const s = stock.get(id) ?? 0;
   const r = reserved.get(id) ?? 0;
-  const low = s < p.minStockDus;
+  const status = stockStatus(s, p.minStockDus);
   const orderStore = (orderId?: string) => store(state.orders.find((o) => o.id === orderId)?.storeId ?? "")?.name;
   const history: MovementRow[] = state.movements
     .filter((m) => m.productId === id)
@@ -60,7 +61,7 @@ export function ProductScreen({ id }: { id: string }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={p.name} subtitle={`${p.size} · ${p.category} · ${p.unitsPerDus} gelas/dus`} back="/stok" />
+      <PageHeader title={p.name} subtitle={p.category} back="/stok" />
 
       <Card className="flex flex-col gap-4">
         <div className="flex items-end justify-between gap-3">
@@ -70,7 +71,7 @@ export function ProductScreen({ id }: { id: string }) {
               {formatNumber(s)} <span className="text-headline-regular text-text-secondary">dus</span>
             </span>
           </div>
-          {low ? <Chip color="rose">Di bawah minimum</Chip> : <Chip color="lime">Aman</Chip>}
+          {status === "habis" ? <Chip color="rose">Habis</Chip> : status === "menipis" ? <Chip color="orange">Menipis</Chip> : <Chip color="lime">Aman</Chip>}
         </div>
         <dl className="grid grid-cols-3 gap-2 text-center">
           {[
