@@ -1,435 +1,312 @@
-# BYN Stock API — Contract v1 (DRAFT, awaiting approval)
+# BYN Jaya Perkasa Grosir — Backend API Contract (Full-Stack side)
 
-Status: **draft**. Nothing here is implemented yet. Once approved, the backend (Next.js Route Handlers + Drizzle + Supabase Postgres) is built to this contract and `lib/store.tsx` swaps localStorage for these calls.
-
-Every endpoint maps 1:1 to an existing function in `lib/store.tsx` / `lib/domain.ts`, so validation rules and error messages stay the same as today.
-
----
-
-## 1. Conventions
-
-| Item | Rule |
+| Item | Value |
 |---|---|
-| Base URL | `/api/v1` (same origin as the Next.js app) |
-| Format | JSON in, JSON out. `Content-Type: application/json` |
-| Auth | Supabase Auth session cookie (set by `@supabase/ssr`). Every endpoint requires a signed-in user unless marked **public**. No session → `401` |
-| IDs | UUID v4 strings |
-| Money | Integer **rupiah** (`21000`, never `21000.00` or strings) |
-| Quantities | Integer **dus** (cartons). Signed only on stock movements |
-| Datetimes | ISO 8601 UTC, e.g. `2026-11-25T03:00:00.000Z` |
-| Dates (no time) | `YYYY-MM-DD`, e.g. `deliveryDate` |
-| Field names | camelCase (same as `lib/types.ts`) |
-| Optional fields | Returned as `null` when empty (today's types use `undefined`; FE should treat both the same) |
+| Based on | Team contract `API_Contract_A26-CS018_v1.2` (A26-CS018) |
+| This revision | **v1.3 draft (Full-Stack)** — 2026-11-25 |
+| Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
+| Implementation | All endpoints below are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
+| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** are Full-Stack proposals, need team approval |
 
-### Success envelope
+Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **optional request fields** or **extra response fields**, so any client written against v1.2 keeps working.
 
-```json
-{ "data": <object | array> }
-```
+---
 
-Lists that paginate also return `meta`:
+## 1. Conventions (from v1.2)
 
-```json
-{ "data": [...], "meta": { "page": 1, "pageSize": 50, "total": 132 } }
-```
+- JSON only, prefix `/api/v1/`. Other `Content-Type` → HTTP 415.
+- Every endpoint except `POST /auth/login` (and `POST /auth/refresh`) needs `Authorization: Bearer {token}`.
+- Response is always:
+  ```json
+  { "responseMessage": "Data berhasil diambil.", "responseCode": "00", "data": { } }
+  ```
+  `data` is `null` on failure. `responseMessage` is Indonesian and safe to show in a toast.
+- Success is HTTP **200** (also for creates).
+- Dates `YYYY-MM-DD`, times ISO 8601 with offset (`2026-11-18T09:00:00+07:00`), business timezone **Asia/Jakarta**.
+- Quantities: integer dus. Money: integer rupiah, field names end in `Rp`.
+- IDs: UUID strings (36 chars).
+- Lists: query `page` (default 1), `limit` (default 20, max 100) → `data: { items, page, limit, total }`.
+- Status values: order `status` = `dipesan` | `dikirim` | `dibatalkan` [v1.3]; `paymentStatus` = `lunas` | `bon`; `paymentMethod` = `cash` | `bon`.
 
-Query params for paginated lists: `page` (default 1), `pageSize` (default 50, max 200).
+## 2. Response codes
 
-### Error envelope
-
-```json
-{
-  "error": {
-    "code": "INSUFFICIENT_STOCK",
-    "message": "Stok tidak cukup: Kopi Susu Gelas (kurang 3 dus).",
-    "details": { }
-  }
-}
-```
-
-`message` is the same Indonesian text `lib/domain.ts` returns today, safe to show in a toast as-is. Branch on `code`, not on `message`.
-
-| HTTP | `code` | When |
+| Code | Meaning | HTTP |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | Bad body/query (missing field, non-integer qty, bad date). `details.fields` = `{ field: message }` |
-| 401 | `UNAUTHENTICATED` | No/expired session |
-| 403 | `FORBIDDEN` | Signed in but not allowed (see §9 roles) |
-| 404 | `NOT_FOUND` | Resource id doesn't exist |
-| 409 | `CONFLICT` | Duplicate (e.g. store name taken) |
-| 409 | `INVALID_STATE` | Action not allowed in current state (cancel a delivered order, pay a lunas bon) |
-| 409 | `INSUFFICIENT_STOCK` | Deliver with not enough stock. `details.shortages` = `Shortage[]` |
-| 422 | `NO_CHANGE` | Stock recount equals recorded stock |
-| 500 | `INTERNAL` | Anything else |
+| 00 | Berhasil | 200 |
+| 11 | `[nama_field]` tidak boleh kosong | 400 |
+| 12 | Format `[nama_field]` tidak valid | 400 |
+| 13 | Data tidak ditemukan | 404 |
+| 14 | Stok tidak mencukupi | 409 |
+| 15 | Metode pembayaran tidak valid (cash / bon) | 400 |
+| 16 | Pesanan sudah lunas | 409 |
+| 17 | Username atau password salah | 401 |
+| 18 | Token tidak valid atau kedaluwarsa | 401 |
+| 19 | Layanan AI tidak tersedia / kuota habis | 503 / 429 |
+| 20 | Pesanan sudah dikirim | 409 |
+| 99 | Kesalahan internal server | 500 |
+| **21** [v1.3] | Data dengan nama ini sudah ada (produk, toko, kategori) | 409 |
+| **22** [v1.3] | Pesanan sudah dibatalkan | 409 |
+| **23** [v1.3] | Hasil hitung sama dengan stok tercatat | 400 |
+| **24** [v1.3] | Jumlah bayar melebihi sisa bon | 400 |
+
+AI service codes 14/15 are mapped to **19** (v1.2). AI code 13 (history too short) is handled per product, see 3.13.
 
 ---
 
-## 2. Auth
+## 3. Endpoints from v1.2
 
-Login/logout go **straight through the Supabase JS client** — no custom endpoint.
+Fields marked **+** are v1.3 additions (optional in requests, extra in responses).
 
-```ts
-await supabase.auth.signInWithPassword({ email, password }); // login-screen.tsx
-await supabase.auth.signOut();
-```
+### 3.1 `POST /auth/login`
+Request: `username` string(50) *, `password` string(100) *.
 
-Next.js middleware refreshes the session cookie and redirects unauthenticated users from `/(app)/*` to `/login`.
-
-### `GET /me`
-
-```json
-{ "data": { "id": "uuid", "email": "owner@byn.id", "name": "Owner", "role": "owner" } }
-```
-
----
-
-## 3. Shared response shapes
-
-```ts
-type ID = string;
-
-interface Category {
-  id: ID;
-  name: string;            // "Teh", "Jus", ...
-  productCount: number;    // computed
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface Product {
-  id: ID;
-  name: string;
-  size: string;            // "180 ml"
-  category: { id: ID; name: string };
-  unitsPerDus: number;
-  pricePerDus: number;     // rupiah
-  minStockDus: number;
-  // computed by the server:
-  stockDus: number;        // sum of movements
-  reservedDus: number;     // in confirmed (not yet delivered) orders
-  availableDus: number;    // stockDus - reservedDus (can be negative)
-  isLowStock: boolean;     // stockDus < minStockDus
-  createdAt: string;
-  updatedAt: string;
-}
-
-type MovementType = "initial" | "in" | "delivery" | "adjust";
-
-interface StockMovement {
-  id: ID;
-  productId: ID;
-  type: MovementType;
-  qtyDus: number;          // signed: + in, - out
-  orderId: ID | null;
-  storeName: string | null; // filled for type "delivery" (saves a lookup in product-screen)
-  note: string | null;
-  createdBy: ID | null;
-  createdAt: string;
-}
-
-interface Store {
-  id: ID;
-  name: string;
-  area: string;
-  phone: string | null;    // digits only, e.g. "081200001101"
-  notes: string | null;
-  // computed:
-  outstanding: number;     // unpaid bon total, rupiah
-  openBons: number;        // count of unpaid bons
-  createdAt: string;
-}
-
-type OrderStatus = "confirmed" | "delivered" | "cancelled";
-
-interface OrderItem {
-  productId: ID;
-  productName: string;     // current product name (only the price is frozen)
-  productSize: string;
-  qtyDus: number;
-  pricePerDus: number;     // price frozen at order time
-  subtotal: number;        // qtyDus * pricePerDus
-}
-
-interface Order {
-  id: ID;
-  storeId: ID;
-  storeName: string;
-  deliveryDate: string;    // YYYY-MM-DD
-  status: OrderStatus;
-  items: OrderItem[];
-  totalDus: number;
-  total: number;           // rupiah
-  payment: Payment | null; // null until delivered
-  createdAt: string;
-  deliveredAt: string | null;
-  cancelledAt: string | null;
-}
-
-type PaymentMethod = "cash" | "bon";
-
-interface PaymentEntry {
-  id: ID;
-  amount: number;
-  paidAt: string;
-  createdBy: ID | null;
-}
-
-interface Payment {
-  id: ID;
-  orderId: ID;
-  storeId: ID;
-  method: PaymentMethod;
-  amount: number;          // = order total
-  paid: number;            // sum of entries
-  remaining: number;       // amount - paid
-  isLunas: boolean;        // remaining === 0
-  entries: PaymentEntry[];
-  createdAt: string;
-}
-
-interface Shortage { productId: ID; productName: string; need: number; have: number; }
-```
-
----
-
-## 4. Categories, products & stock
-
-### `GET /categories`
-For the product form dropdown and the stock-screen filter. Sorted by `name`.
-→ `{ data: Category[] }`
-
-### `POST /categories`
-```json
-{ "name": "Teh" }
-```
-`name` required, unique case-insensitively → else `409 CONFLICT` "Kategori dengan nama ini sudah ada."
-→ `201` `{ data: Category }`
-
-### `PATCH /categories/:id`
-Rename. Same rules as create. → `200` `{ data: Category }`
-
-### `GET /products`
-Query: `q` (search name/size/category name), `categoryId`, `lowStock=true`.
-Returns `Product[]` (not paginated; catalog is small). Sorted by `name`.
-
-### `GET /products/:id`
-Returns `Product`. Movement history is a separate call (below).
-
-### `POST /products`
-Replaces `addProduct`.
 ```json
 {
-  "name": "Teh Gelas Melati",
-  "size": "180 ml",
-  "categoryId": "uuid",
-  "unitsPerDus": 24,
-  "pricePerDus": 21000,
-  "minStockDus": 20,
-  "initialStockDus": 60
-}
-```
-Rules: `name` non-empty (trimmed); `categoryId` must exist; `unitsPerDus`, `pricePerDus` integers > 0; `minStockDus`, `initialStockDus` integers ≥ 0. Same `name` + `size` as an existing product (case-insensitive) → `409 CONFLICT` "Produk dengan nama dan ukuran ini sudah ada." If `initialStockDus > 0` an `initial` movement is written in the same transaction.
-→ `201` `{ data: Product }`
-
-### `PATCH /products/:id`
-Replaces `updateProduct`. Body = any subset of the product fields above (not `initialStockDus`). Changing `pricePerDus` does **not** change existing orders.
-→ `200` `{ data: Product }`
-
-### `POST /products/:id/stock-in`
-Replaces `addStockIn` (barang masuk).
-```json
-{ "qtyDus": 40, "note": "Kiriman supplier" }
-```
-`qtyDus` integer > 0. `note` optional.
-→ `201` `{ data: { movement: StockMovement, product: Product } }`
-
-### `POST /products/:id/adjustments`
-Replaces `adjustStock` (Friday recount). Send the **physically counted** total; server writes the difference.
-```json
-{ "countedDus": 27, "note": "Hitung ulang Jumat" }
-```
-`countedDus` integer ≥ 0. Equal to current stock → `422 NO_CHANGE`. Default note: `"Hitung ulang stok"`.
-→ `201` `{ data: { movement: StockMovement, product: Product } }`
-
-### `GET /stock-movements`
-Query: `productId`, `type` (comma list), `from`, `to` (ISO datetimes), pagination. Newest first.
-→ `{ data: StockMovement[], meta }`
-
----
-
-## 5. Stores (toko)
-
-### `GET /stores`
-Query: `q` (name/area search), `hasBon=true`. Sorted by `name`.
-→ `{ data: Store[] }`
-
-### `GET /stores/:id`
-→ `{ data: Store }`. Orders for the store: `GET /orders?storeId=:id`.
-
-### `POST /stores`
-Replaces `addStore` (also used inline from the new-order drawer).
-```json
-{ "name": "Warung Barokah", "area": "Gang Melati", "phone": null, "notes": null }
-```
-`name` required, unique case-insensitively → else `409 CONFLICT` "Toko dengan nama ini sudah ada."
-`phone` optional. The server strips spaces, dashes and `+` and converts a leading `62` to `0`, then stores digits only (8–15 digits, e.g. `0812-0000-1101` → `081200001101`). Anything else → `400 VALIDATION_ERROR` "Nomor telepon tidak valid." FE formats it for display.
-→ `201` `{ data: Store }`
-
----
-
-## 5b. Audit log
-
-Every create/update of a category, product or store is recorded with who changed it and the before/after values.
-
-### `GET /audit-log`
-Query: `entity` (`category` | `product` | `store`), `entityId`, `from`, `to`, pagination. Newest first.
-```json
-{
-  "data": [
-    {
-      "id": "uuid",
-      "entity": "product",
-      "entityId": "uuid",
-      "action": "update",
-      "changes": { "pricePerDus": { "from": 21000, "to": 22000 } },
-      "changedBy": { "id": "uuid", "name": "Owner" },
-      "changedAt": "2026-11-25T03:00:00.000Z"
-    }
-  ],
-  "meta": { "page": 1, "pageSize": 50, "total": 3 }
-}
-```
-`action` is `create` or `update`. For `create`, every field is listed with `from: null`.
-
-Products, stores and categories also carry `createdBy` / `updatedBy` (`{ id, name } | null`) in their responses.
-
----
-
-## 6. Orders (pesanan) & delivery (pengiriman)
-
-### `GET /orders`
-Query: `status` (comma list, e.g. `confirmed`), `storeId`, `deliveryDate` (exact), `from` / `to` (on `deliveryDate`), `q` (store name), pagination. Default sort `deliveryDate asc, createdAt asc`.
-→ `{ data: Order[], meta }`
-
-Delivery screen = `GET /orders?status=confirmed`.
-
-### `GET /orders/:id`
-→ `{ data: Order }` (items + payment with entries).
-
-### `POST /orders`
-Replaces `createOrder`.
-```json
-{
-  "storeId": "uuid",
-  "deliveryDate": "2026-11-27",
-  "items": [
-    { "productId": "uuid", "qtyDus": 5 },
-    { "productId": "uuid", "qtyDus": 3 }
-  ]
-}
-```
-Rules: store exists; valid date; ≥ 1 item; no duplicate `productId`; each `qtyDus` integer > 0. `pricePerDus` is copied from the product server-side (client never sends price). Stock is **not** checked here (it reserves; checked on deliver). New order status = `confirmed`.
-→ `201` `{ data: Order }`
-
-### `POST /orders/:id/cancel`
-Replaces `cancelOrder`. Only `confirmed` → else `409 INVALID_STATE`.
-→ `200` `{ data: Order }`
-
-### `POST /orders/:id/deliver`
-Replaces `deliverOrder`. **One DB transaction**: lock product rows, check stock, write `delivery` movements, set `delivered`, create payment.
-```json
-{ "method": "cash" }   // or "bon"
-```
-- `cash` → payment with one entry for the full amount (lunas).
-- `bon` → payment with no entries.
-- Not enough stock → `409 INSUFFICIENT_STOCK`, `details.shortages: Shortage[]`, nothing written.
-- Not `confirmed` → `409 INVALID_STATE`.
-
-→ `200` `{ data: Order }` (with `payment`)
-
-### `GET /orders/:id/shortages`
-Replaces `shortagesFor` for the pre-check before the deliver dialog.
-→ `{ data: Shortage[] }` (empty = OK to deliver)
-
----
-
-## 7. Bon & payments
-
-### `GET /bons`
-Bon screen: one row per store with unpaid bons.
-Query: `q` (store name). Sorted by `outstanding desc`.
-```json
-{
-  "data": [
-    { "store": { "id": "uuid", "name": "Toko Madura Bu Siti", "area": "Pasar Baru" },
-      "outstanding": 145000, "openBons": 3, "oldestDays": 12 }
-  ]
-}
-```
-
-### `GET /payments`
-Query: `storeId`, `method`, `open=true` (remaining > 0), pagination. Oldest first.
-→ `{ data: Payment[], meta }`
-
-### `POST /payments/:id/entries`
-Replaces `recordPayment` (pay one bon, from the order screen).
-```json
-{ "amount": 50000 }
-```
-Integer > 0, ≤ remaining. Already lunas → `409 INVALID_STATE`. Over remaining → `400 VALIDATION_ERROR` "Jumlah bayar melebihi sisa bon."
-→ `201` `{ data: Payment }`
-
-### `POST /stores/:id/payments`
-Replaces `recordStorePayment` (pay a store's bons, **oldest first**, split across them). One transaction.
-```json
-{ "amount": 100000 }
-```
-Store has no bon → `409 INVALID_STATE`. Over store total → `400`.
-→ `201` `{ data: { store: Store, payments: Payment[] } }` (only the payments touched)
-
----
-
-## 8. Dashboard
-
-### `GET /dashboard`
-All home-screen numbers in one call (replaces the `useMemo` in `home-screen.tsx` and the badge counts in `app-shell.tsx`). Week = Monday-start, timezone **Asia/Jakarta**.
-```json
-{
+  "responseMessage": "Login berhasil.",
+  "responseCode": "00",
   "data": {
-    "totalStockDus": 412,
-    "productCount": 8,
-    "salesLast7Days": 1850000,
-    "salesPrev7Days": 1620000,
-    "weeklySales": [
-      { "weekStart": "2026-10-19", "total": 1400000, "current": false },
-      { "weekStart": "2026-11-23", "total": 520000,  "current": true }
-    ],
-    "nextDelivery": { "date": "2026-11-27", "orders": [ /* Order[] */ ] },
-    "overdueDeliveries": 1,
-    "pendingDeliveries": 7,
-    "lowStock": [ /* Product[] */ ],
-    "outstanding": 845000,
-    "bonStores": 4,
-    "forecast": [
-      { "product": { /* Product */ }, "perDelivery": 12, "stockDus": 18 }
-    ]
+    "token": "eyJhbGciOi...",
+    "expiresIn": 3600,
+    "refreshToken": "v1.Mr5...",
+    "user": { "userId": "uuid", "username": "owner", "name": "Owner", "role": "owner" }
   }
 }
 ```
-`weeklySales` = last 6 weeks, oldest first. `forecast` = same placeholder rule as today (4-week sold dus ÷ 8 delivery days, top 4) until the ML service is wired.
++ `refreshToken`, `user`. Backend resolves `username` → Supabase Auth account and returns the Supabase access token. `expiresIn` is the real lifetime (Supabase default 3600 s); use 3.R1 to renew.
+Codes: 00, 11, 17, 99.
+
+### 3.2 `GET /products`
+Query: `category` (name), `search` (name), `page`, `limit`, **+** `categoryId`, **+** `lowStock` (`true`).
+
+`items[]`:
+
+| Field | Type | Notes |
+|---|---|---|
+| productId | string | |
+| name | string | |
+| category | string | category name |
+| unit | string | always `dus` |
+| stockDus | integer | current stock |
+| minStockDus | integer | |
+| pricePerDusRp | integer | |
+| lowStock | boolean | `stockDus < minStockDus` |
+| **+** categoryId | string | |
+| **+** reservedDus | integer | in `dipesan` orders |
+| **+** availableDus | integer | `stockDus − reservedDus` (can be negative) |
+| **+** stockStatus | string | `aman` (≥ minimum), `menipis` (below minimum), `habis` (0) — same rule as the FE |
+
+Sorted by `name`. Codes: 00, 18, 99.
+
+### 3.3 `POST /products`
+Request: `name` string(100) *, `category` string(50) *, `initialStockDus` integer ≥ 0 *, `minStockDus` integer ≥ 0 (default 0), `pricePerDusRp` integer > 0 *. The size is part of `name` (e.g. "Air Mineral Gelas 240 ml"); there is no separate size field.
+
+- `category` is matched by name (case-insensitive); a new name creates the category.
+- Same `name` as an existing product (case-insensitive, trimmed) → **21** "Produk dengan nama ini sudah ada."
+- Stock > 0 writes an `initial` stock movement.
+
+Return: `productId`, `stockDus`. Codes: 00, 11, 12, 18, **21**, 99.
+
+### 3.4 `POST /stock/in`
+Request: `productId` *, `qtyDus` integer > 0 *, `note` string(200).
+Return: `productId`, `stockDus` (after), `movementId`. Codes: 00, 11, 12, 13, 18, 99.
+
+### 3.5 `POST /stock/out`
+Request: `productId` *, `qtyDus` integer > 0 *, `note` string(200) (e.g. "Barang rusak").
+More than current stock → **14**, nothing written.
+Return: `productId`, `stockDus`, `movementId`. Codes: 00, 11, 12, 13, 14, 18, 99.
+
+### 3.6 `GET /stock/movements`
+Query: `productId`, `from`, `to` (YYYY-MM-DD), `page`, `limit`, **+** `source` (comma list).
+
+`items[]`:
+
+| Field | Type | Notes |
+|---|---|---|
+| movementId | string | |
+| productId | string | |
+| type | string | `in` or `out` |
+| qtyDus | integer | always positive |
+| referenceId | string \| null | orderId for deliveries |
+| createdAt | string | |
+| **+** source | string | `initial` \| `in` \| `out` \| `delivery` \| `adjust` |
+| **+** productName | string | |
+| **+** customerName | string \| null | store name for deliveries |
+| **+** note | string \| null | |
+| **+** createdBy | `{ userId, name }` \| null | |
+
+`adjust` maps to `in` or `out` by sign. Newest first. Codes: 00, 12, 18, 99.
+
+### 3.7 `POST /orders`
+Request:
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| customerName | string(100) | * | store name. Matched case-insensitively; unknown name creates the store |
+| **+** storeId | string(36) | | if sent, used instead of `customerName` (which may then be empty) |
+| orderDate | string(10) | * | default today if omitted [v1.3 relaxes required] |
+| **+** scheduledDeliveryDate | string(10) | | planned delivery (Wed/Fri), ≥ `orderDate` |
+| paymentMethod | string(10) | * | `cash` or `bon`, else **15** (empty → **11**) |
+| items[] | array | * | ≥ 1 item, no duplicate `productId` (→ 12) |
+| items[].productId | string(36) | * | must exist (→ 13) |
+| items[].qtyDus | integer | * | > 0 |
+
+Behaviour: price per dus is copied from the product (client never sends price). Stock is not reduced (3.9 does that). A payment record is created now: `cash` → paid in full (`lunas`), `bon` → unpaid (`bon`).
+
+Return: `orderId`, `status` (`dipesan`), `paymentMethod`, `paymentStatus`, `totalRp`, **+** `storeId`, **+** `customerName`.
+Codes: 00, 11, 12, 13, 15, 18, 99.
+
+### 3.8 `GET /orders`
+Query: `status`, `paymentStatus`, `customerName` (contains), `from`, `to` (on `orderDate`), `page`, `limit`, **+** `storeId`, **+** `scheduledFrom` / `scheduledTo`, **+** `sort` (`orderDate` default desc, `scheduledDeliveryDate` asc).
+
+`items[]`: `orderId`, `customerName`, `orderDate`, `status`, `paymentStatus`, `totalRp`, `items[]` (`productId`, `productName`, `qtyDus`), and:
+
+| **+** Field | Type |
+|---|---|
+| storeId | string |
+| scheduledDeliveryDate | string \| null |
+| deliveredDate | string \| null |
+| paymentMethod | string |
+| paidRp | integer |
+| remainingRp | integer |
+| totalDus | integer |
+| items[].pricePerDusRp | integer |
+| items[].subtotalRp | integer |
+| createdAt | string |
+
+Codes: 00, 12, 18, 99.
+
+### 3.9 `POST /orders/{orderId}/deliver`
+Request: `deliveryDate` (actual date, default today).
+One transaction: check **all** items against stock; if any is short → **14**, nothing changes (message lists the products: "Stok tidak mencukupi untuk X (tersedia 5 dus, diminta 10 dus)."). Otherwise write `delivery` movements and set `status = dikirim`.
+Return: `orderId`, `status` (`dikirim`), `stockAfter[]` (`productId`, `stockDus`).
+Codes: 00, 13, 14, 18, 20, **22**, 99.
+
+### 3.10 `PATCH /orders/{orderId}/payment`
+Request: `paymentStatus` = `lunas` *, `paidDate` (default today).
+Pays the **whole remaining** amount. Already lunas (incl. any cash order) → **16**. Cancelled → **22**.
+Return: `orderId`, `paymentStatus` (`lunas`), `totalBonRp` (all unpaid bon after this).
+Codes: 00, 11, 12, 13, 16, 18, **22**, 99.
+
+### 3.11 `GET /receivables`
+Query: `page`, `limit`, **+** `storeId`.
+Lists orders with `paymentStatus = bon` (not cancelled), oldest first.
+
+`data`: `totalBonRp`, `items[]` (`orderId`, `customerName`, `amountRp`, `orderDate`) and **+** `storeId`, **+** `paidRp`, **+** `remainingRp`, **+** `ageDays`, **+** `status`.
+`totalBonRp` = sum of `remainingRp`. Codes: 00, 18, 99.
+
+### 3.12 `GET /dashboard/summary`
+Query: `from` (default 30 days ago), `to` (default today), `category`.
+
+v1.2 fields: `totalOrders`, `totalSoldDus`, `totalBonRp`, `lowStockCount`, `salesByProduct[]` (`productId`, `productName`, `soldDus`), `stockByProduct[]` (`productId`, `productName`, `stockDus`, `minStockDus`), `salesTrend[]` (`date`, `soldDus`).
+
+**+** fields for the home screen and sidebar badges (not affected by `from`/`to`):
+
+| Field | Type | Notes |
+|---|---|---|
+| totalStockDus | integer | |
+| productCount | integer | |
+| salesRp | integer | delivered value in `from`–`to` |
+| salesLast7DaysRp / salesPrev7DaysRp | integer | |
+| weeklySalesRp[] | `{ weekStart, totalRp, current }` | last 6 Monday-weeks |
+| salesTrend[].salesRp | integer | added to each trend point |
+| pendingDeliveries | integer | orders `dipesan` |
+| overdueDeliveries | integer | `dipesan` with `scheduledDeliveryDate` < today |
+| nextDelivery | `{ date, orders[] }` \| null | orders as in 3.8 |
+| bonStoreCount | integer | stores with unpaid bon |
+| lowStock[] | products as in 3.2 | |
+
+Also returns the resolved `from` / `to`. Sales = orders delivered in the period (cancelled excluded). Codes: 00, 12, 18, 99.
+
+### 3.13 `GET /predictions/stock`
+Query: `horizonDays` 1–30 (default 7), `category`.
+Backend builds `salesHistory` per product from daily delivered dus and calls AI 4.2 (timeout 15 s).
+Return as v1.2: `generatedAt`, `horizonDays`, `modelName`, `modelVersion`, `predictions[]` (`productId`, `productName`, `currentStockDus`, `predictedDemandDus`, `recommendedRestockDus`, `stockStatus`), **+** `insufficientHistory[]` (`productId`, `productName`, `entries`): products with fewer than 14 history days are left out of the AI request instead of failing the whole call. If no product qualifies, the AI service is not called and `modelName` / `modelVersion` are `null`.
+Codes: 00, 12, 18, 19, 99.
+
+### 3.14 `POST /chat`
+Request: `sessionId` (uuid, optional), `question` string(500) *.
+Backend picks the context the question needs (stock, receivables, sales summary), sends store names as `customerRef` (`TOKO-001`…), calls AI 4.3 (timeout 30 s), swaps codes back to store names, stores the Q&A.
+Return: `sessionId`, `answer`, `intent`, `answerType`, `createdAt`. Codes: 00, 11, 18, 19, 99.
+
+### 3.15 `GET /chat/history`
+Query: `sessionId`, `page`, `limit`. Oldest first within a session.
+`items[]`: `sessionId`, `question`, `answer`, `answerType`, `createdAt`, **+** `intent`. Codes: 00, 12, 18, 99.
 
 ---
 
-## 9. Out of scope for v1 / open questions
+## 4. Additional endpoints [v1.3] (needed by the current FE)
 
-1. **Roles** — v1 assumes every signed-in user is the owner with full access. Need staff with fewer permissions (e.g. no price edits)? Then `403` rules get added per endpoint.
-2. **Multi-business** — assumes one business (BYN). If several, every table gets a `business_id` scoped by Supabase RLS.
-3. **Edit/delete** — no delete for products, stores, orders, or payment entries (matches today's UI). Mistakes are fixed with stock adjustments / cancel. Want `PATCH /stores/:id` or reversing a payment entry?
-4. **Assistant** — `/api/chat` (FastAPI chatbot proxy) is separate, not in this contract.
-5. **Demo reset** — `lib/seed.ts` is ported to `npm run db:seed` (dev/staging). `resetDemo` becomes a dev-only `POST /dev/seed` that runs the same script; returns `404` in production.
-6. **Realtime** — not in v1. FE refetches after each mutation (or uses Supabase Realtime later).
+| # | Endpoint | Purpose / body | Return | Codes |
+|---|---|---|---|---|
+| R1 | `POST /auth/refresh` (no auth header) | `{ refreshToken }` | same as 3.1 | 00, 11, 18 |
+| R2 | `GET /auth/me` | current user | `{ userId, username, name, role }` | 00, 18 |
+| C1 | `GET /categories` | dropdown + filter | `items[]`: `categoryId`, `name`, `productCount` (not paginated) | 00, 18 |
+| C2 | `POST /categories` | `{ name }` | `{ categoryId, name }` | 00, 11, 21 |
+| C3 | `PATCH /categories/{categoryId}` | `{ name }` rename | `{ categoryId, name }` | 00, 11, 13, 21 |
+| P1 | `GET /products/{productId}` | product page | product as in 3.2 + `createdAt`, `updatedAt`, `createdBy`, `updatedBy` | 00, 13, 18 |
+| P2 | `PATCH /products/{productId}` | any of `name`, `category`, `pricePerDusRp`, `minStockDus` (not stock) | product as in P1 | 00, 12, 13, 21 |
+| S1 | `POST /stock/adjust` | Friday recount `{ productId, countedDus ≥ 0, note? }`; server writes the difference (default note "Hitung ulang stok") | `{ productId, stockDus, movementId, diffDus }` | 00, 11, 12, 13, 23 |
+| T1 | `GET /stores` | `search`, `hasBon`, `page`, `limit` | `items[]`: `storeId`, `code`, `name`, `area`, `phone`, `notes`, `outstandingRp`, `openBonCount`, `oldestBonDays` | 00, 18 |
+| T2 | `GET /stores/{storeId}` | store page | store as in T1 + `createdAt` | 00, 13 |
+| T3 | `POST /stores` | `{ name*, area, phone, notes }`; phone normalised to digits (`0812-0000-1101` → `081200001101`, `62…` → `0…`, 8–15 digits else 12) | store as in T1 | 00, 11, 12, 21 |
+| T4 | `PATCH /stores/{storeId}` | same fields as T3 | store as in T1 | 00, 12, 13, 21 |
+| O1 | `GET /orders/{orderId}` | order page | order as in 3.8 + `payments[]` (`paymentId`, `amountRp`, `paidDate`, `createdBy`), `createdBy`, `deliveredBy`, `cancelledBy`, `cancelledAt` | 00, 13 |
+| O2 | `POST /orders/{orderId}/cancel` | only `dipesan` | `{ orderId, status: "dibatalkan" }` | 00, 13, 20, 22 |
+| O3 | `GET /orders/{orderId}/shortages` | pre-check before deliver dialog | `items[]`: `productId`, `productName`, `needDus`, `haveDus` (empty = OK) | 00, 13 |
+| B1 | `POST /orders/{orderId}/payments` | partial bon payment `{ amountRp > 0, paidDate? }` | `{ orderId, paymentStatus, paidRp, remainingRp, totalBonRp }` | 00, 11, 12, 13, 16, 22, 24 |
+| B2 | `POST /stores/{storeId}/payments` | pay a store's bons oldest first `{ amountRp, paidDate? }` | `{ storeId, outstandingRp, orders[]: { orderId, paidRp, remainingRp, paymentStatus } }` (only orders touched) | 00, 11, 12, 13, 16 (no bon), 24 |
+| B3 | `GET /receivables/by-store` | bon screen, `search`, `page`, `limit`; sorted by `outstandingRp` desc | `totalBonRp`, `items[]`: `storeId`, `customerName`, `area`, `outstandingRp`, `openBonCount`, `oldestBonDays` | 00, 18 |
+| L1 | `GET /audit-log` | `entity` (`category`\|`product`\|`store`), `entityId`, `from`, `to`, `page`, `limit` | `items[]`: `auditId`, `entity`, `entityId`, `action` (`create`\|`update`), `changes` (`{ field: { from, to } }`), `changedBy`, `changedAt` | 00, 12, 18 |
+| D1 | `POST /dev/seed` | dev/staging only: wipe + load demo data (port of `lib/seed.ts`); **404 in production** | `{ products, stores, orders }` counts | 00, 13 |
+
+Logout: FE drops the tokens (stateless Bearer); optional `POST /auth/logout` revokes the refresh token.
 
 ---
 
-## 10. Data model
+## 5. FE coverage — every current action has an endpoint
 
-See [`DB_SCHEMA.md`](./DB_SCHEMA.md) for the full table design (draft).
+| FE (screen / `lib/store.tsx`) | Endpoint(s) |
+|---|---|
+| Login screen | 3.1 (field label changes from Email to **Username**), R1, R2 |
+| App shell badges (pengiriman, bon) | 3.12 `pendingDeliveries`, `bonStoreCount` |
+| Home (`/`) | 3.12, 3.13 (replaces placeholder forecast) |
+| Stock list (`/stok`) | 3.2, C1 |
+| `addProduct` | 3.3 |
+| `updateProduct` | P2 |
+| Product page (`/stok/[id]`) | P1, 3.6 `?productId=` |
+| `addStockIn` | 3.4 |
+| `adjustStock` (recount) | S1 |
+| Barang keluar (new FE action, rusak/hilang) | 3.5 |
+| Orders list (`/pesanan`) | 3.8 |
+| Order page (`/pesanan/[id]`) | O1 |
+| `createOrder` + new-order drawer | 3.7 (cash/bon choice **moves here**), T1 for the store picker |
+| `addStore` (inline in drawer) | T3, or implicitly via 3.7 `customerName` |
+| `cancelOrder` | O2 |
+| Delivery (`/pengiriman`) | 3.8 `?status=dipesan&sort=scheduledDeliveryDate`, O3 |
+| `deliverOrder` | 3.9 (no payment method any more; it was chosen in 3.7) |
+| `recordPayment` (pay one bon, part or full) | B1, or 3.10 for "Lunasi" |
+| Bon list (`/bon`) | B3 |
+| Store page (`/toko/[id]`) | T2, 3.8 `?storeId=`, 3.11 `?storeId=` |
+| `recordStorePayment` | B2 |
+| Assistant (`/asisten`) | 3.14, 3.15 |
+| `resetDemo` | D1 |
+
+### FE changes required by v1.2
+
+1. Login asks for username, stores `token` + `refreshToken`, sends `Authorization: Bearer`.
+2. Cash/bon is chosen when creating the order; the deliver dialog only confirms delivery (and date).
+3. Status labels: `dipesan` / `dikirim` / `dibatalkan`, `lunas` / `bon`.
+4. Read `responseCode` (not HTTP status alone) to branch; show `responseMessage`.
+5. Lists are paginated (`limit` max 100).
+
+---
+
+## 6. Points to raise with the team (for v1.2 → v1.3)
+
+1. Accept the **[v1.3]** endpoints and codes 21–24.
+2. Payment record is created at order time (v1.2 §3.7); a cancelled order's payment is voided and leaves receivables/sales.
+3. Partial bon payments (B1, B2) alongside full `PATCH …/payment`.
+4. `orderDate` vs `scheduledDeliveryDate` vs `deliveryDate` (actual, 3.9).
+5. AI 4.2 code 13 handled per product (`insufficientHistory[]`) rather than failing 3.13.
+6. Token lifetime follows Supabase (3600 s + refresh) instead of the 86400 in the sample.
+7. Doc fixes: history table says 1.0.0 for a v1.2 file; samples use `P001` while IDs are UUID; §4.2 uses code 12 for HTTP 415.
