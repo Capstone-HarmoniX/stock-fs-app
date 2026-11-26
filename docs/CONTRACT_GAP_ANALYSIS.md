@@ -1,5 +1,7 @@
 # Gap Analysis — Team Contract v1.2 vs current build
 
+> **Resolved 2026-11-25:** all recommendations D1–D8 accepted and applied in `API_CONTRACT.md` (v1.3 draft) and `DB_SCHEMA.md` (v3). This file is kept as the record of why.
+
 Compares three things:
 
 - **Team** = `API_Contract_A26-CS018_v1.2.md` (team-wide agreement, still awaiting sign-off)
@@ -76,7 +78,7 @@ Legend: ✅ match · ⚠️ same feature, different shape · ❌ conflicting beh
 | D4 | **Stock correction** | `stock/out` (subtract qty, note) | recount to counted total | **Support both**: `stock/out` per team; recount as `POST /stock/adjust { productId, countedDus }` proposed to team. Ledger types become `initial`, `in`, `out`, `delivery`, `adjust`; API maps to `in`/`out` for `GET /stock/movements` |
 | D5 | **Order date** | `orderDate` only | `deliveryDate` (Wed/Fri scheduling) | Keep both: `orderDate` = when ordered (default today), add `deliveryDate` (planned). Deliver endpoint's `deliveryDate` = actual date |
 | D6 | **Cancelled orders** | not modelled | `cancelled` status | Propose `dibatalkan` status + cancel endpoint to team |
-| D7 | **Product size & units/dus** | not modelled (size inside name) | `size`, `unitsPerDus` fields | Keep as **optional** extra fields; team clients can ignore them |
+| D7 | **Product size & units/dus** | not modelled (size inside name) | `size`, `unitsPerDus` fields | ~~Keep as optional extra fields~~ → **Revised 2026-11-27: follow team** (size in the name, no units/dus). The FE product form dropped both fields |
 | D8 | **Dashboard numbers** | dus-based, daily trend | rupiah-based, weekly, last-7 comparison | Return team fields **plus** app fields (`salesRp`, `weeklySalesRp`, `nextDelivery`, `overdueDeliveries`, `bonStoreCount`) |
 
 ---

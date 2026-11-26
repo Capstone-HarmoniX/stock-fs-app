@@ -1,0 +1,147 @@
+import { and, asc, count, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
+import { getDb, schema, withUser, type Executor, type Tx } from "@/lib/db";
+import { ApiError, CODES, notFound, type Page } from "../http";
+import type { Ctx } from "../route";
+import { daysBetween, jakartaIso } from "../time";
+import { ci, likeTerm, num, rethrowDuplicate, today } from "./common";
+
+const { stores, paymentBalances, orders } = schema;
+
+const DUPLICATES = { stores_name_key: "Toko dengan nama ini sudah ada." };
+
+/** Digits only: strips spaces, dashes, dots, brackets and "+"; 62… becomes 0…. */
+export function normalizePhone(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined || raw.trim() === "") return null;
+  let digits = raw.replace(/[\s\-.()+]/g, "");
+  if (digits.startsWith("62")) digits = "0" + digits.slice(2);
+  if (!/^[0-9]{8,15}$/.test(digits)) throw new ApiError(CODES.FORMAT, "Nomor telepon tidak valid.");
+  return digits;
+}
+
+/* Unpaid bon per store, from non-voided payments with something left to pay. */
+const openBons = new QueryBuilder()
+  .select({
+    storeId: paymentBalances.storeId,
+    outstandingRp: sql<number>`sum(${paymentBalances.remainingRp})`.as("outstanding_rp"),
+    openBonCount: sql<number>`count(*)`.as("open_bon_count"),
+    oldestOrderDate: sql<string>`min(${orders.orderDate})`.as("oldest_order_date"),
+  })
+  .from(paymentBalances)
+  .innerJoin(orders, eq(orders.id, paymentBalances.orderId))
+  .where(sql`${paymentBalances.remainingRp} > 0`)
+  .groupBy(paymentBalances.storeId)
+  .as("open_bons");
+
+function storeQuery(db: Executor) {
+  return db
+    .select({
+      id: stores.id,
+      code: stores.code,
+      name: stores.name,
+      area: stores.area,
+      phone: stores.phone,
+      notes: stores.notes,
+      createdAt: stores.createdAt,
+      outstandingRp: sql<number>`coalesce(${openBons.outstandingRp}, 0)`.mapWith(Number),
+      openBonCount: sql<number>`coalesce(${openBons.openBonCount}, 0)`.mapWith(Number),
+      oldestOrderDate: openBons.oldestOrderDate,
+    })
+    .from(stores)
+    .leftJoin(openBons, eq(openBons.storeId, stores.id));
+}
+
+type StoreRow = Awaited<ReturnType<ReturnType<typeof storeQuery>["execute"]>>[number];
+
+function storeDto(s: StoreRow, ctx: Ctx) {
+  return {
+    storeId: s.id,
+    code: s.code,
+    name: s.name,
+    area: s.area,
+    phone: s.phone,
+    notes: s.notes,
+    outstandingRp: s.outstandingRp,
+    openBonCount: s.openBonCount,
+    oldestBonDays: s.oldestOrderDate ? daysBetween(s.oldestOrderDate, today(ctx)) : 0,
+  };
+}
+
+export interface StoreFilter {
+  search?: string;
+  hasBon?: boolean;
+}
+
+export async function listStores(ctx: Ctx, f: StoreFilter, page: Page) {
+  const db = getDb();
+  const conds: SQL[] = [];
+  if (f.search) {
+    const term = likeTerm(f.search);
+    conds.push(or(ilike(stores.name, term), ilike(stores.area, term), ilike(stores.code, term))!);
+  }
+  if (f.hasBon === true) conds.push(sql`coalesce(${openBons.outstandingRp}, 0) > 0`);
+  if (f.hasBon === false) conds.push(sql`coalesce(${openBons.outstandingRp}, 0) = 0`);
+  const where = conds.length ? and(...conds) : undefined;
+  const [rows, [{ total }]] = await Promise.all([
+    storeQuery(db).where(where).orderBy(asc(sql`lower(${stores.name})`)).limit(page.limit).offset(page.offset),
+    db.select({ total: count() }).from(stores).leftJoin(openBons, eq(openBons.storeId, stores.id)).where(where),
+  ]);
+  return { items: rows.map((r) => storeDto(r, ctx)), page: page.page, limit: page.limit, total: num(total) };
+}
+
+export async function getStore(ctx: Ctx, id: string, db: Executor = getDb()) {
+  const [row] = await storeQuery(db).where(eq(stores.id, id)).limit(1);
+  if (!row) throw notFound("Toko");
+  return { ...storeDto(row, ctx), createdAt: jakartaIso(row.createdAt) };
+}
+
+export interface StoreInput {
+  name: string;
+  area?: string;
+  phone?: string | null;
+  notes?: string | null;
+}
+
+export async function createStore(ctx: Ctx, input: StoreInput) {
+  const phone = normalizePhone(input.phone);
+  try {
+    const [row] = await withUser(ctx.userId, (tx) =>
+      tx
+        .insert(stores)
+        .values({ name: input.name, area: input.area ?? "", phone, notes: input.notes || null, createdAt: ctx.now, updatedAt: ctx.now })
+        .returning({ id: stores.id }),
+    );
+    return getStore(ctx, row.id);
+  } catch (err) {
+    rethrowDuplicate(err, DUPLICATES);
+  }
+}
+
+export async function updateStore(ctx: Ctx, id: string, patch: Partial<StoreInput>) {
+  const set: Partial<typeof stores.$inferInsert> = {};
+  if (patch.name !== undefined) set.name = patch.name;
+  if (patch.area !== undefined) set.area = patch.area;
+  if (patch.phone !== undefined) set.phone = normalizePhone(patch.phone);
+  if (patch.notes !== undefined) set.notes = patch.notes || null;
+  try {
+    await withUser(ctx.userId, async (tx) => {
+      const [exists] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, id));
+      if (!exists) throw notFound("Toko");
+      if (Object.keys(set).length) await tx.update(stores).set(set).where(eq(stores.id, id));
+    });
+  } catch (err) {
+    rethrowDuplicate(err, DUPLICATES);
+  }
+  return getStore(ctx, id);
+}
+
+/** Store for an order's `customerName`: matched case-insensitively, created if new. */
+export async function findOrCreateStore(tx: Tx, ctx: Ctx, name: string) {
+  const find = () => tx.select({ id: stores.id, name: stores.name }).from(stores).where(ci(stores.name, name)).limit(1);
+  const [existing] = await find();
+  if (existing) return existing;
+  await tx.insert(stores).values({ name, createdAt: ctx.now, updatedAt: ctx.now }).onConflictDoNothing();
+  const [created] = await find();
+  if (!created) throw new Error("store insert failed");
+  return created;
+}
