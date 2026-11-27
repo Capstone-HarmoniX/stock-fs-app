@@ -8,6 +8,8 @@ export interface Product {
   unitsPerDus: number; // cups per carton
   pricePerDus: number; // whole rupiah, fixed per product
   minStockDus: number;
+  /** Hidden from the active stock list and order pickers; history stays intact. */
+  archived?: boolean;
 }
 
 export type MovementType = "initial" | "in" | "delivery" | "adjust";

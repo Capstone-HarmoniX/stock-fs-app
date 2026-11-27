@@ -7,6 +7,7 @@ import {
   adjustStock,
   cancelOrder,
   createOrder,
+  deleteProduct,
   deleteStore,
   deliverOrder,
   recordPayment,
@@ -14,6 +15,7 @@ import {
   remaining,
   reopenOrder,
   revertDelivery,
+  setProductArchived,
   setStoreArchived,
   stockByProduct,
   stockStatus,
@@ -191,6 +193,27 @@ test("pesanan batal bisa dibuka kembali", () => {
   const reopened = unwrap(reopenOrder(cancelled, order.id));
   assert.equal(reopened.orders.find((o) => o.id === order.id)?.status, "confirmed");
   assert.equal(reopenOrder(reopened, order.id).ok, false, "pesanan aktif tidak bisa dibuka kembali");
+});
+
+test("arsip produk menandai tanpa menghapus stok", () => {
+  const { s, productId } = setup();
+  const archived = unwrap(setProductArchived(s, productId, true));
+  assert.equal(archived.products.find((p) => p.id === productId)?.archived, true);
+  assert.equal(stockByProduct(archived).get(productId), 50, "stok tidak berubah saat diarsipkan");
+  const active = unwrap(setProductArchived(archived, productId, false));
+  assert.equal(active.products.find((p) => p.id === productId)?.archived, undefined);
+});
+
+test("hapus produk tanpa pesanan berhasil dan membawa pergerakan stoknya", () => {
+  const { s, c, productId, storeId } = setup();
+  const deleted = unwrap(deleteProduct(s, productId));
+  assert.equal(deleted.products.some((p) => p.id === productId), false);
+  assert.equal(deleted.movements.some((m) => m.productId === productId), false, "pergerakan stok ikut terhapus");
+  const { state, order } = unwrap(createOrder(s, { storeId, deliveryDate: "2026-11-25", items: [{ productId, qtyDus: 1 }] }, c));
+  assert.ok(order);
+  const r = deleteProduct(state, productId);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /Arsipkan/);
 });
 
 test("hitung ulang stok menyimpan selisih", () => {

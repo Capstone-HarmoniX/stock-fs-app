@@ -122,6 +122,24 @@ export function updateProduct(state: AppState, id: ID, input: ProductInput): Res
   return ok({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, ...input, name: input.name.trim() } : p)) });
 }
 
+export function setProductArchived(state: AppState, id: ID, archived: boolean): Result<AppState> {
+  if (!state.products.some((p) => p.id === id)) return fail("Produk tidak ditemukan.");
+  return ok({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, archived: archived || undefined } : p)) });
+}
+
+/** Permanent delete is only safe before the product appears in any order; its stock movements go with it. */
+export function deleteProduct(state: AppState, id: ID): Result<AppState> {
+  if (!state.products.some((p) => p.id === id)) return fail("Produk tidak ditemukan.");
+  if (state.orders.some((o) => o.items.some((i) => i.productId === id))) {
+    return fail("Produk sudah pernah masuk pesanan. Arsipkan saja agar riwayat tetap utuh.");
+  }
+  return ok({
+    ...state,
+    products: state.products.filter((p) => p.id !== id),
+    movements: state.movements.filter((m) => m.productId !== id),
+  });
+}
+
 /* ---------------------------------------------------------------- stock */
 
 export function addStockIn(state: AppState, productId: ID, qty: number, note: string, ctx: Ctx): Result<AppState> {

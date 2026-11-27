@@ -26,6 +26,8 @@ interface StoreValue {
   ready: boolean;
   addProduct: (input: domain.ProductInput, initialStock: number) => Result<AppState>;
   updateProduct: (id: ID, input: domain.ProductInput) => Result<AppState>;
+  setProductArchived: (id: ID, archived: boolean) => Result<AppState>;
+  deleteProduct: (id: ID) => Result<AppState>;
   addStockIn: (productId: ID, qty: number, note: string) => Result<AppState>;
   adjustStock: (productId: ID, counted: number, note: string) => Result<AppState>;
   addStore: (input: domain.StoreInput) => Result<{ state: AppState; store: Store }>;
@@ -80,6 +82,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ready,
       addProduct: (input, initial) => run((s) => domain.addProduct(s, input, initial, newCtx()), same),
       updateProduct: (id, input) => run((s) => domain.updateProduct(s, id, input), same),
+      setProductArchived: (id, archived) => run((s) => domain.setProductArchived(s, id, archived), same),
+      deleteProduct: (id) => run((s) => domain.deleteProduct(s, id), same),
       addStockIn: (pid, qty, note) => run((s) => domain.addStockIn(s, pid, qty, note, newCtx()), same),
       adjustStock: (pid, counted, note) => run((s) => domain.adjustStock(s, pid, counted, note, newCtx()), same),
       addStore: (input) => run((s) => domain.addStore(s, input, newCtx()), (v) => v.state),
