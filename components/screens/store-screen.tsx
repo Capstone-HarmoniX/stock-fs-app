@@ -4,16 +4,38 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { RiAddLine, RiArchiveLine, RiDeleteBinLine, RiEditLine, RiInboxUnarchiveLine, RiPhoneLine, RiStore2Line, RiWallet3Line } from "@remixicon/react";
 import { useShell } from "@/components/app/app-shell";
-import { DataTable } from "@/components/app/data-table";
+import { columnHelper, DataTable } from "@/components/app/data-table";
 import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
 import { toast } from "@/components/base/toast/toast";
 import { CustomerDrawer } from "@/components/screens/customers-screen";
 import { PayDrawer } from "@/components/screens/payment-dialogs";
 import { orderColumns, orderMobileRow, useOrderRows } from "@/components/screens/orders-screen";
-import { formatRupiah } from "@/lib/format";
+import { formatDate, formatDateTime, formatRupiah } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
+
+interface PaymentRow {
+  id: string;
+  paidAt: string;
+  amount: number;
+  method: "cash" | "bon";
+  orderDate: string;
+}
+
+const payCol = columnHelper<PaymentRow>();
+const paymentColumns = payCol.columns([
+  payCol.accessor("paidAt", { header: "Tanggal bayar", cell: (c) => formatDateTime(c.getValue()) }),
+  payCol.accessor((r) => r.orderDate, { id: "order", header: "Untuk pesanan", cell: (c) => formatDate(c.getValue()) }),
+  payCol.accessor("method", {
+    header: "Metode",
+    cell: (c) => c.getValue() === "cash"
+      ? <Chip color="lime" variant="caption">Tunai</Chip>
+      : <Chip color="blue" variant="caption">Bon</Chip>,
+  }),
+  payCol.accessor("amount", { header: "Jumlah", cell: (c) => <span className="text-body-semibold">{formatRupiah(c.getValue())}</span>, meta: { align: "end" } }),
+]);
 
 export function StoreScreen({ id }: { id: string }) {
   const { state, recordStorePayment, setStoreArchived, deleteStore } = useStore();
@@ -25,6 +47,13 @@ export function StoreScreen({ id }: { id: string }) {
   const s = store(id);
   const orders = useMemo(() => state.orders.filter((o) => o.storeId === id), [state.orders, id]);
   const rows = useOrderRows(orders);
+  const paymentRows = useMemo<PaymentRow[]>(() => {
+    const orderDate = new Map(state.orders.map((o) => [o.id, o.deliveryDate]));
+    return state.payments
+      .filter((p) => p.storeId === id)
+      .flatMap((p) => p.entries.map((e) => ({ id: e.id, paidAt: e.paidAt, amount: e.amount, method: p.method, orderDate: orderDate.get(p.orderId) ?? "" })));
+  }, [state.payments, state.orders, id]);
+  const totalPaid = paymentRows.reduce((sum, r) => sum + r.amount, 0);
 
   if (!s) {
     return (
@@ -119,6 +148,27 @@ export function StoreScreen({ id }: { id: string }) {
           defaultSort={[{ id: "date", desc: true }]}
           pageSize={10}
           empty={<EmptyState icon={RiStore2Line} title="Belum ada pesanan dari toko ini" />}
+        />
+      </div>
+
+      <div className="flex flex-col">
+        <SectionTitle action={paymentRows.length ? <span className="text-body-2-medium text-text-secondary">Total {formatRupiah(totalPaid)}</span> : undefined}>
+          Riwayat pembayaran
+        </SectionTitle>
+        <DataTable
+          label={`Pembayaran ${s.name}`}
+          rows={paymentRows}
+          columns={paymentColumns}
+          rowKey={(r) => r.id}
+          size="sm"
+          defaultSort={[{ id: "paidAt", desc: true }]}
+          pageSize={10}
+          mobile={(r) => ({
+            title: formatRupiah(r.amount),
+            subtitle: `${formatDateTime(r.paidAt)}${r.orderDate ? ` · pesanan ${formatDate(r.orderDate)}` : ""}`,
+            trailing: r.method === "cash" ? <Chip color="lime" variant="caption">Tunai</Chip> : <Chip color="blue" variant="caption">Bon</Chip>,
+          })}
+          empty={<EmptyState icon={RiWallet3Line} title="Belum ada pembayaran" description="Pembayaran tunai saat pengiriman dan setoran bon akan tercatat di sini." />}
         />
       </div>
 
