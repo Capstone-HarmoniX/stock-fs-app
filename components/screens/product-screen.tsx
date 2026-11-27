@@ -1,9 +1,12 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { RiAddLine, RiArrowDownLine, RiArrowUpLine, RiBox3Line, RiEditLine, RiScales3Line } from "@remixicon/react";
+import { RiAddLine, RiArchiveLine, RiArrowDownLine, RiArrowUpLine, RiBox3Line, RiDeleteBinLine, RiEditLine, RiInboxUnarchiveLine, RiScales3Line } from "@remixicon/react";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
+import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
+import { toast } from "@/components/base/toast/toast";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
 import { AdjustDrawer, ProductDrawer, StockInDrawer } from "@/components/screens/stock-drawers";
@@ -37,8 +40,9 @@ const movementColumns = col.columns([
 ]);
 
 export function ProductScreen({ id }: { id: string }) {
-  const { state } = useStore();
+  const { state, setProductArchived, deleteProduct } = useStore();
   const { stock, reserved, product, store } = useLookups();
+  const router = useRouter();
   const [sheet, setSheet] = useState<"in" | "adjust" | "edit" | null>(null);
   const p = product(id);
 
@@ -54,14 +58,27 @@ export function ProductScreen({ id }: { id: string }) {
   const s = stock.get(id) ?? 0;
   const r = reserved.get(id) ?? 0;
   const status = stockStatus(s, p.minStockDus);
+  const inOrders = state.orders.some((o) => o.items.some((i) => i.productId === id));
   const orderStore = (orderId?: string) => store(state.orders.find((o) => o.id === orderId)?.storeId ?? "")?.name;
   const history: MovementRow[] = state.movements
     .filter((m) => m.productId === id)
-    .map((m) => ({ movement: m, label: m.type === "delivery" ? `Dikirim ke ${orderStore(m.orderId) ?? "toko"}` : MOVEMENT_LABEL[m.type] }));
+    .map((m) => ({
+      movement: m,
+      label: m.type !== "delivery"
+        ? MOVEMENT_LABEL[m.type]
+        : m.qtyDus > 0
+          ? "Pengiriman dibatalkan"
+          : `Dikirim ke ${orderStore(m.orderId) ?? "toko"}`,
+    }));
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={p.name} subtitle={p.category} back="/stok" />
+      <PageHeader
+        title={p.name}
+        subtitle={p.category}
+        back="/stok"
+        actions={<Button size="small" variant="secondary" leadingIcon={RiEditLine} onClick={() => setSheet("edit")}>Ubah</Button>}
+      />
 
       <Card className="flex flex-col gap-4">
         <div className="flex items-end justify-between gap-3">
@@ -72,6 +89,7 @@ export function ProductScreen({ id }: { id: string }) {
             </span>
           </div>
           {status === "habis" ? <Chip color="rose">Habis</Chip> : status === "menipis" ? <Chip color="orange">Menipis</Chip> : <Chip color="lime">Aman</Chip>}
+          {p.archived ? <Chip color="neutral">Diarsipkan</Chip> : null}
         </div>
         <dl className="grid grid-cols-3 gap-2 text-center">
           {[
@@ -89,9 +107,49 @@ export function ProductScreen({ id }: { id: string }) {
         <div className="grid grid-cols-2 gap-2 sm:flex">
           <Button leadingIcon={RiAddLine} onClick={() => setSheet("in")} className="h-11">Barang masuk</Button>
           <Button variant="secondary" leadingIcon={RiScales3Line} onClick={() => setSheet("adjust")} className="h-11">Hitung ulang</Button>
-          <Button variant="ghost" leadingIcon={RiEditLine} onClick={() => setSheet("edit")} className="col-span-2 h-11 sm:ms-auto">Ubah produk</Button>
         </div>
       </Card>
+
+      <div className="flex justify-end gap-2">
+        <ModalTrigger>
+          <Button variant="ghost" size="small" leadingIcon={p.archived ? RiInboxUnarchiveLine : RiArchiveLine}>
+            {p.archived ? "Aktifkan kembali" : "Arsipkan"}
+          </Button>
+          <AlertDialog
+            variant={p.archived ? "default" : "danger"}
+            title={p.archived ? "Aktifkan kembali produk?" : "Arsipkan produk?"}
+            description={p.archived
+              ? `${p.name} akan tampil lagi di daftar stok dan bisa dipilih saat membuat pesanan.`
+              : `${p.name} disembunyikan dari daftar stok aktif dan tidak bisa dipilih untuk pesanan baru. Stok dan riwayatnya tetap tersimpan.`}
+            confirmLabel={p.archived ? "Aktifkan" : "Arsipkan"}
+            cancelLabel="Batal"
+            onConfirm={() => {
+              const res = setProductArchived(id, !p.archived);
+              if (res.ok) toast.success(p.archived ? "Produk diaktifkan kembali" : "Produk diarsipkan", { description: p.name });
+            }}
+          />
+        </ModalTrigger>
+        {!inOrders ? (
+          <ModalTrigger>
+            <Button variant="ghost" size="small" leadingIcon={RiDeleteBinLine} className="text-text-error-primary">Hapus</Button>
+            <AlertDialog
+              title="Hapus produk?"
+              description={`${p.name} dan seluruh riwayat stoknya akan dihapus permanen dan tidak bisa dikembalikan.`}
+              confirmLabel="Hapus"
+              cancelLabel="Batal"
+              onConfirm={() => {
+                const res = deleteProduct(id);
+                if (res.ok) {
+                  toast.success("Produk dihapus", { description: p.name });
+                  router.push("/stok");
+                } else {
+                  toast.error("Produk tidak bisa dihapus", { description: res.error });
+                }
+              }}
+            />
+          </ModalTrigger>
+        ) : null}
+      </div>
 
       <div className="flex flex-col">
         <SectionTitle>Riwayat stok</SectionTitle>

@@ -2,17 +2,7 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
-import {
-  RiAlertLine,
-  RiArrowRightSLine,
-  RiBox3Line,
-  RiLineChartLine,
-  RiRefreshLine,
-  RiShoppingCart2Line,
-  RiSparkling2Line,
-  RiTruckLine,
-  RiWallet3Line,
-} from "@remixicon/react";
+import { RiAlertLine, RiArrowRightSLine, RiBox3Line, RiLineChartLine, RiRefreshLine, RiShoppingCart2Line, RiSparkling2Line, RiTruckLine, RiWallet3Line } from "@remixicon/react";
 import { StatCards, type Stat } from "@/components/application/dashboard/stat-cards";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
@@ -20,7 +10,7 @@ import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
 import { toast } from "@/components/base/toast/toast";
 import { Card, IconTile, List, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
 import { SalesChart, type WeekPoint } from "@/components/screens/sales-chart";
-import { lowStockProducts, orderDus, orderTotal, totalOutstanding } from "@/lib/domain";
+import { lowStockProducts, orderDus, orderTotal, stockStatus, totalOutstanding } from "@/lib/domain";
 import { formatDate, formatDus, formatRupiahShort, relativeDay, toISODate, todayISO } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
 
@@ -95,6 +85,7 @@ export function HomeScreen() {
       overdue,
       forecast,
       low: lowStockProducts(state),
+      empty: state.products.filter((p) => (stock.get(p.id) ?? 0) === 0),
       totalStock: [...stock.values()].reduce((a, b) => a + b, 0),
       outstanding: totalOutstanding(state),
       bonStores: new Set(state.payments.filter((p) => p.entries.reduce((s, e) => s + e.amount, 0) < p.amount).map((p) => p.storeId)).size,
@@ -102,11 +93,13 @@ export function HomeScreen() {
   }, [state, stock]);
 
 
+  const menipis = data.low.filter((p) => (stock.get(p.id) ?? 0) > 0);
+
   const stats: Stat[] = [
     { icon: RiShoppingCart2Line, label: "Penjualan 7 hari", value: formatRupiahShort(data.last7), ...pctDelta(data.last7, data.prev7) },
     { icon: RiWallet3Line, label: "Bon belum lunas", value: formatRupiahShort(data.outstanding), delta: `${data.bonStores} toko`, deltaColor: data.outstanding > 0 ? "rose" : "neutral" },
     { icon: RiBox3Line, label: "Total stok", value: formatDus(data.totalStock), delta: `${state.products.length} produk`, deltaColor: "neutral" },
-    { icon: RiAlertLine, label: "Stok menipis", value: `${data.low.length} produk`, delta: data.low.length ? "cek" : "aman", deltaColor: data.low.length ? "rose" : "lime" },
+    { icon: RiAlertLine, label: "Stok perlu diperhatikan", value: `${data.low.length} produk`, delta: data.empty.length ? `${data.empty.length} habis` : menipis.length ? "cek" : "aman", deltaColor: data.low.length ? "rose" : "lime" },
   ];
 
   const greeting = (() => {
@@ -162,21 +155,26 @@ export function HomeScreen() {
 
         <div className="flex flex-col">
           <SectionTitle action={<Link href="/stok" className="text-body-2-medium text-text-secondary hover:text-text-primary">Semua stok</Link>}>
-            Stok menipis
+            Stok menipis & habis
           </SectionTitle>
           {data.low.length === 0 ? (
             <Card><p className="text-body-regular text-text-secondary">Semua produk di atas stok minimum.</p></Card>
           ) : (
             <List>
-              {data.low.slice(0, 5).map((p) => (
-                <ListRow
-                  key={p.id}
-                  href={`/stok/${p.id}`}
-                  title={p.name}
-                  subtitle={`Minimum ${formatDus(p.minStockDus)}`}
-                  trailing={<Chip color="rose" variant="caption">{formatDus(stock.get(p.id) ?? 0)}</Chip>}
-                />
-              ))}
+              {data.low.slice(0, 5).map((p) => {
+                const n = stock.get(p.id) ?? 0;
+                return (
+                  <ListRow
+                    key={p.id}
+                    href={`/stok/${p.id}`}
+                    title={p.name}
+                    subtitle={`Minimum ${formatDus(p.minStockDus)}`}
+                    trailing={stockStatus(n, p.minStockDus) === "habis"
+                      ? <Chip color="rose" variant="caption">Habis</Chip>
+                      : <Chip color="orange" variant="caption">{formatDus(n)}</Chip>}
+                  />
+                );
+              })}
             </List>
           )}
         </div>

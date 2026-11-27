@@ -8,6 +8,8 @@ import {
   RiAddLine,
   RiBox3Fill,
   RiBox3Line,
+  RiContactsBook2Fill,
+  RiContactsBook2Line,
   RiFileList3Fill,
   RiFileList3Line,
   RiHome5Fill,
@@ -43,6 +45,7 @@ const NAV: NavItem[] = [
   { href: "/", label: "Beranda", icon: RiHome5Line, activeIcon: RiHome5Fill, mobile: true },
   { href: "/stok", label: "Stok", icon: RiBox3Line, activeIcon: RiBox3Fill, mobile: true },
   { href: "/pesanan", label: "Pesanan", icon: RiFileList3Line, activeIcon: RiFileList3Fill, mobile: true },
+  { href: "/pelanggan", label: "Pelanggan", icon: RiContactsBook2Line, activeIcon: RiContactsBook2Fill, mobile: true },
   { href: "/pengiriman", label: "Pengiriman", icon: RiTruckLine, activeIcon: RiTruckFill, mobile: false },
   { href: "/bon", label: "Bon", icon: RiWallet3Line, activeIcon: RiWallet3Fill, mobile: true },
   { href: "/asisten", label: "Asisten", icon: RiRobot2Line, activeIcon: RiRobot2Fill, mobile: true },
@@ -50,7 +53,7 @@ const NAV: NavItem[] = [
 
 function isActive(pathname: string, href: string) {
   if (href === "/") return pathname === "/";
-  if (href === "/bon") return pathname.startsWith("/bon") || pathname.startsWith("/toko");
+  if (href === "/pelanggan") return pathname.startsWith("/pelanggan") || pathname.startsWith("/toko");
   return pathname.startsWith(href);
 }
 
@@ -159,7 +162,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
         aria-label="Menu utama"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-separator-border bg-background-primary-default/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
-        <ul className="mx-auto grid max-w-lg grid-cols-5">
+        <ul className="mx-auto grid max-w-lg grid-cols-6">
           {NAV.filter((n) => n.mobile).map((item) => {
             const active = isActive(pathname, item.href);
             const Icon = active ? item.activeIcon : item.icon;

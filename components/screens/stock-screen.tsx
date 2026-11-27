@@ -54,7 +54,7 @@ export function StockScreen() {
   const { state } = useStore();
   const { stock, reserved } = useLookups();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "menipis" | "habis">("all");
+  const [filter, setFilter] = useState<"all" | "menipis" | "habis" | "arsip">("all");
   const [adding, setAdding] = useState(false);
 
   const all = useMemo<StockRow[]>(
@@ -69,20 +69,23 @@ export function StockScreen() {
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all
-      .filter((r) => (filter === "all" ? true : r.status === filter))
+      .filter((r) => (filter === "arsip" ? !!r.product.archived : !r.product.archived))
+      .filter((r) => (filter === "menipis" || filter === "habis" ? r.status === filter : true))
       .filter((r) => !q || `${r.product.name} ${r.product.category}`.toLowerCase().includes(q));
   }, [all, filter, query]);
 
-  const lowCount = all.filter((r) => r.status === "menipis").length;
-  const emptyCount = all.filter((r) => r.status === "habis").length;
-  const total = all.reduce((s, r) => s + r.stock, 0);
+  const active = all.filter((r) => !r.product.archived);
+  const lowCount = active.filter((r) => r.status === "menipis").length;
+  const emptyCount = active.filter((r) => r.status === "habis").length;
+  const archivedCount = all.length - active.length;
+  const total = active.reduce((s, r) => s + r.stock, 0);
   const noProducts = state.products.length === 0;
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Stok"
-        subtitle={`${formatNumber(state.products.length)} produk · ${formatDus(total)}`}
+        subtitle={`${formatNumber(active.length)} produk · ${formatDus(total)}`}
         actions={<Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Produk</Button>}
       />
 
@@ -91,11 +94,12 @@ export function StockScreen() {
         <SegmentedControl
           aria-label="Saring stok"
           selectedKeys={new Set([filter])}
-          onSelectionChange={(k) => { const v = [...k][0]; if (v) setFilter(v as "all" | "menipis" | "habis"); }}
+          onSelectionChange={(k) => { const v = [...k][0]; if (v) setFilter(v as "all" | "menipis" | "habis" | "arsip"); }}
         >
           <SegmentedControlItem id="all">Semua</SegmentedControlItem>
           <SegmentedControlItem id="menipis">Menipis ({lowCount})</SegmentedControlItem>
           <SegmentedControlItem id="habis">Habis ({emptyCount})</SegmentedControlItem>
+          <SegmentedControlItem id="arsip">Arsip ({archivedCount})</SegmentedControlItem>
         </SegmentedControl>
       </div>
 

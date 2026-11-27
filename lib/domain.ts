@@ -122,6 +122,24 @@ export function updateProduct(state: AppState, id: ID, input: ProductInput): Res
   return ok({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, ...input, name: input.name.trim() } : p)) });
 }
 
+export function setProductArchived(state: AppState, id: ID, archived: boolean): Result<AppState> {
+  if (!state.products.some((p) => p.id === id)) return fail("Produk tidak ditemukan.");
+  return ok({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, archived: archived || undefined } : p)) });
+}
+
+/** Permanent delete is only safe before the product appears in any order; its stock movements go with it. */
+export function deleteProduct(state: AppState, id: ID): Result<AppState> {
+  if (!state.products.some((p) => p.id === id)) return fail("Produk tidak ditemukan.");
+  if (state.orders.some((o) => o.items.some((i) => i.productId === id))) {
+    return fail("Produk sudah pernah masuk pesanan. Arsipkan saja agar riwayat tetap utuh.");
+  }
+  return ok({
+    ...state,
+    products: state.products.filter((p) => p.id !== id),
+    movements: state.movements.filter((m) => m.productId !== id),
+  });
+}
+
 /* ---------------------------------------------------------------- stock */
 
 export function addStockIn(state: AppState, productId: ID, qty: number, note: string, ctx: Ctx): Result<AppState> {
@@ -148,12 +166,47 @@ export function adjustStock(state: AppState, productId: ID, countedQty: number, 
 
 /* ---------------------------------------------------------------- stores */
 
-export function addStore(state: AppState, input: Omit<Store, "id">, ctx: Ctx): Result<{ state: AppState; store: Store }> {
+export interface StoreInput {
+  name: string;
+  area: string;
+  phone?: string;
+  notes?: string;
+}
+
+function validateStore(state: AppState, input: StoreInput, excludeId?: ID): string | null {
   const name = input.name.trim();
-  if (!name) return fail("Nama toko wajib diisi.");
-  if (state.stores.some((s) => s.name.toLowerCase() === name.toLowerCase())) return fail("Toko dengan nama ini sudah ada.");
-  const store: Store = { ...input, id: ctx.id(), name };
+  if (!name) return "Nama toko wajib diisi.";
+  if (state.stores.some((s) => s.id !== excludeId && s.name.toLowerCase() === name.toLowerCase())) return "Toko dengan nama ini sudah ada.";
+  return null;
+}
+
+export function addStore(state: AppState, input: StoreInput, ctx: Ctx): Result<{ state: AppState; store: Store }> {
+  const err = validateStore(state, input);
+  if (err) return fail(err);
+  const store: Store = { ...input, id: ctx.id(), name: input.name.trim() };
   return ok({ state: { ...state, stores: [...state.stores, store] }, store });
+}
+
+export function updateStore(state: AppState, id: ID, input: StoreInput): Result<AppState> {
+  if (!state.stores.some((s) => s.id === id)) return fail("Toko tidak ditemukan.");
+  const err = validateStore(state, input, id);
+  if (err) return fail(err);
+  const clean = { name: input.name.trim(), area: input.area.trim(), phone: input.phone?.trim() || undefined, notes: input.notes?.trim() || undefined };
+  return ok({ ...state, stores: state.stores.map((s) => (s.id === id ? { ...s, ...clean } : s)) });
+}
+
+export function setStoreArchived(state: AppState, id: ID, archived: boolean): Result<AppState> {
+  if (!state.stores.some((s) => s.id === id)) return fail("Toko tidak ditemukan.");
+  return ok({ ...state, stores: state.stores.map((s) => (s.id === id ? { ...s, archived: archived || undefined } : s)) });
+}
+
+/** Permanent delete is only safe before the store has any order history. */
+export function deleteStore(state: AppState, id: ID): Result<AppState> {
+  if (!state.stores.some((s) => s.id === id)) return fail("Toko tidak ditemukan.");
+  if (state.orders.some((o) => o.storeId === id) || state.payments.some((p) => p.storeId === id)) {
+    return fail("Toko punya riwayat pesanan. Arsipkan saja agar riwayat tetap utuh.");
+  }
+  return ok({ ...state, stores: state.stores.filter((s) => s.id !== id) });
 }
 
 /* ---------------------------------------------------------------- orders */
@@ -180,6 +233,27 @@ export function createOrder(state: AppState, input: OrderInput, ctx: Ctx): Resul
   }
   const order: Order = { id: ctx.id(), storeId: input.storeId, deliveryDate: input.deliveryDate, status: "confirmed", items, createdAt: ctx.now };
   return ok({ state: { ...state, orders: [...state.orders, order] }, order });
+}
+
+/** Edit a pending order's date and items. Existing lines keep their agreed price; new lines use the current product price. */
+export function updateOrder(state: AppState, orderId: ID, input: Omit<OrderInput, "storeId">): Result<AppState> {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return fail("Pesanan tidak ditemukan.");
+  if (order.status !== "confirmed") return fail("Hanya pesanan yang belum dikirim yang bisa diubah.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.deliveryDate)) return fail("Pilih tanggal kirim.");
+  if (input.items.length === 0) return fail("Tambahkan minimal satu produk.");
+  const seen = new Set<ID>();
+  const items: OrderItem[] = [];
+  for (const i of input.items) {
+    const product = state.products.find((p) => p.id === i.productId);
+    if (!product) return fail("Produk tidak ditemukan.");
+    if (seen.has(i.productId)) return fail(`${product.name} dimasukkan dua kali.`);
+    if (!isValidQty(i.qtyDus)) return fail(`Jumlah ${product.name} harus angka bulat lebih dari 0.`);
+    seen.add(i.productId);
+    const existing = order.items.find((x) => x.productId === i.productId);
+    items.push({ productId: i.productId, qtyDus: i.qtyDus, pricePerDus: existing?.pricePerDus ?? product.pricePerDus });
+  }
+  return ok({ ...state, orders: state.orders.map((o) => (o.id === orderId ? { ...o, deliveryDate: input.deliveryDate, items } : o)) });
 }
 
 export function cancelOrder(state: AppState, orderId: ID): Result<AppState> {
@@ -234,6 +308,30 @@ export function deliverOrder(state: AppState, orderId: ID, method: PaymentMethod
     ],
     payments: [...state.payments, payment],
   });
+}
+
+/** Undo a delivery: stock comes back, the payment record is removed, the order is pending again. */
+export function revertDelivery(state: AppState, orderId: ID, ctx: Ctx): Result<AppState> {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return fail("Pesanan tidak ditemukan.");
+  if (order.status !== "delivered") return fail("Hanya pesanan terkirim yang bisa dikembalikan.");
+  return ok({
+    ...state,
+    orders: state.orders.map((o) => (o.id === orderId ? { ...o, status: "confirmed" as const, deliveredAt: undefined } : o)),
+    movements: [
+      ...state.movements,
+      ...order.items.map((i) => ({ id: ctx.id(), productId: i.productId, type: "delivery" as const, qtyDus: i.qtyDus, orderId, note: "Pengiriman dibatalkan", createdAt: ctx.now })),
+    ],
+    payments: state.payments.filter((p) => p.orderId !== orderId),
+  });
+}
+
+/** Reopen a cancelled order so it can be edited and delivered again. */
+export function reopenOrder(state: AppState, orderId: ID): Result<AppState> {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return fail("Pesanan tidak ditemukan.");
+  if (order.status !== "cancelled") return fail("Hanya pesanan batal yang bisa dibuka kembali.");
+  return ok({ ...state, orders: state.orders.map((o) => (o.id === orderId ? { ...o, status: "confirmed" as const } : o)) });
 }
 
 /* ---------------------------------------------------------------- payments */

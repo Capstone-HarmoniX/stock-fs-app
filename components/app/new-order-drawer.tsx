@@ -61,7 +61,7 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
   const lines = state.products.filter((p) => (qty[p.id] ?? 0) > 0);
   const totalDus = lines.reduce((s, p) => s + qty[p.id], 0);
   const totalRp = lines.reduce((s, p) => s + qty[p.id] * p.pricePerDus, 0);
-  const shown = state.products.filter((p) => `${p.name} ${p.category}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = state.products.filter((p) => !p.archived && `${p.name} ${p.category}`.toLowerCase().includes(query.trim().toLowerCase()));
   const typedNewStore = storeQuery.trim() && !state.stores.some((s) => s.name.toLowerCase() === storeQuery.trim().toLowerCase());
 
   function addTypedStore() {
@@ -93,7 +93,7 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
               label="Toko"
               placeholder="Cari nama toko"
               leadingIcon={RiStore2Line}
-              defaultItems={state.stores}
+              defaultItems={state.stores.filter((s) => !s.archived)}
               selectedKey={storeId}
               onSelectionChange={pickStore}
               inputValue={storeQuery}
