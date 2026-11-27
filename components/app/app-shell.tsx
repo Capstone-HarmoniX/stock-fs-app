@@ -23,6 +23,7 @@ import {
   RiWallet3Line,
 } from "@remixicon/react";
 import { NewOrderDrawer } from "@/components/app/new-order-drawer";
+import { useSession } from "@/components/app/session-guard";
 import { ThemeSwitch } from "@/components/app/theme-switch";
 import { PageSkeleton } from "@/components/app/ui";
 import { Counter } from "@/components/base/badges/counter";
@@ -89,6 +90,7 @@ function useBadges() {
 function ShellFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { ready } = useStore();
+  const { logout } = useSession();
   const badges = useBadges();
   const [newOrder, setNewOrder] = useState<{ open: boolean; storeId?: string }>({ open: false });
   const shell = useMemo<ShellValue>(() => ({ openNewOrder: (storeId) => setNewOrder({ open: true, storeId }) }), []);
@@ -131,10 +133,10 @@ function ShellFrame({ children }: { children: ReactNode }) {
             })}
           </nav>
           <div className="mt-auto flex items-center justify-between gap-2 border-t border-separator-border px-1 pt-4">
-            <Link href="/login" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-body-2-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+            <button type="button" onClick={logout} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-body-2-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring">
               <RiLogoutBoxRLine className="size-4" aria-hidden />
               Keluar
-            </Link>
+            </button>
             <ThemeSwitch />
           </div>
         </aside>
