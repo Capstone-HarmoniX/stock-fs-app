@@ -28,6 +28,8 @@ export interface Store {
   area: string;
   phone?: string;
   notes?: string;
+  /** Hidden from pickers and the default list; history stays intact. */
+  archived?: boolean;
 }
 
 export type OrderStatus = "confirmed" | "delivered" | "cancelled";

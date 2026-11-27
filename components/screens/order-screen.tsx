@@ -129,7 +129,7 @@ export function OrderScreen({ id }: { id: string }) {
         </div>
       ) : null}
 
-      <ListRow href={`/toko/${order.storeId}`} title="Lihat toko" subtitle={s?.area} className="rounded-3xl border border-border-button-default bg-background-primary-default" />
+      <ListRow href={`/toko/${order.storeId}`} title="Lihat pelanggan" subtitle={s?.area} className="rounded-3xl border border-border-button-default bg-background-primary-default" />
 
       <DeliverDialog order={order} isOpen={delivering} onOpenChange={setDelivering} />
       {payment ? (

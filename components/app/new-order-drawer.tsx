@@ -93,7 +93,7 @@ function NewOrderForm({ defaultStoreId, onDone }: { defaultStoreId?: string; onD
               label="Toko"
               placeholder="Cari nama toko"
               leadingIcon={RiStore2Line}
-              defaultItems={state.stores}
+              defaultItems={state.stores.filter((s) => !s.archived)}
               selectedKey={storeId}
               onSelectionChange={pickStore}
               inputValue={storeQuery}

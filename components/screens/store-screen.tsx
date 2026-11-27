@@ -1,21 +1,27 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { RiAddLine, RiPhoneLine, RiStore2Line, RiWallet3Line } from "@remixicon/react";
+import { RiAddLine, RiArchiveLine, RiDeleteBinLine, RiEditLine, RiInboxUnarchiveLine, RiPhoneLine, RiStore2Line, RiWallet3Line } from "@remixicon/react";
 import { useShell } from "@/components/app/app-shell";
 import { DataTable } from "@/components/app/data-table";
 import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
+import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
+import { toast } from "@/components/base/toast/toast";
+import { CustomerDrawer } from "@/components/screens/customers-screen";
 import { PayDrawer } from "@/components/screens/payment-dialogs";
 import { orderColumns, orderMobileRow, useOrderRows } from "@/components/screens/orders-screen";
 import { formatRupiah } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
 
 export function StoreScreen({ id }: { id: string }) {
-  const { state, recordStorePayment } = useStore();
+  const { state, recordStorePayment, setStoreArchived, deleteStore } = useStore();
   const { store, outstanding } = useLookups();
   const { openNewOrder } = useShell();
+  const router = useRouter();
   const [paying, setPaying] = useState(false);
+  const [editing, setEditing] = useState(false);
   const s = store(id);
   const orders = useMemo(() => state.orders.filter((o) => o.storeId === id), [state.orders, id]);
   const rows = useOrderRows(orders);
@@ -30,10 +36,16 @@ export function StoreScreen({ id }: { id: string }) {
   }
 
   const owed = outstanding.get(id) ?? 0;
+  const canDelete = orders.length === 0 && !state.payments.some((p) => p.storeId === id);
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={s.name} subtitle={s.area || undefined} back="/pelanggan" />
+      <PageHeader
+        title={s.name}
+        subtitle={s.area || undefined}
+        back="/pelanggan"
+        actions={<Button size="small" variant="secondary" leadingIcon={RiEditLine} onClick={() => setEditing(true)}>Ubah</Button>}
+      />
 
       <Card className="flex flex-col gap-4">
         <div className="flex items-end justify-between gap-3">
@@ -49,10 +61,51 @@ export function StoreScreen({ id }: { id: string }) {
           ) : null}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
-          <Button variant="secondary" leadingIcon={RiAddLine} onClick={() => openNewOrder(id)} className="h-11">Pesanan baru</Button>
+          <Button variant="secondary" leadingIcon={RiAddLine} onClick={() => openNewOrder(id)} disabled={!!s.archived} className="h-11">Pesanan baru</Button>
           <Button leadingIcon={RiWallet3Line} onClick={() => setPaying(true)} disabled={owed === 0} className="h-11">Terima bayaran</Button>
         </div>
       </Card>
+
+      <div className="flex justify-end gap-2">
+        <ModalTrigger>
+          <Button variant="ghost" size="small" leadingIcon={s.archived ? RiInboxUnarchiveLine : RiArchiveLine}>
+            {s.archived ? "Aktifkan kembali" : "Arsipkan"}
+          </Button>
+          <AlertDialog
+            variant={s.archived ? "default" : "danger"}
+            title={s.archived ? "Aktifkan kembali pelanggan?" : "Arsipkan pelanggan?"}
+            description={s.archived
+              ? `${s.name} akan tampil lagi di daftar pelanggan dan bisa dipilih saat membuat pesanan.`
+              : `${s.name} disembunyikan dari daftar aktif dan tidak bisa dipilih untuk pesanan baru. Riwayat pesanan dan bon tetap tersimpan.`}
+            confirmLabel={s.archived ? "Aktifkan" : "Arsipkan"}
+            cancelLabel="Batal"
+            onConfirm={() => {
+              const r = setStoreArchived(id, !s.archived);
+              if (r.ok) toast.success(s.archived ? "Pelanggan diaktifkan kembali" : "Pelanggan diarsipkan", { description: s.name });
+            }}
+          />
+        </ModalTrigger>
+        {canDelete ? (
+          <ModalTrigger>
+            <Button variant="ghost" size="small" leadingIcon={RiDeleteBinLine} className="text-text-error-primary">Hapus</Button>
+            <AlertDialog
+              title="Hapus pelanggan?"
+              description={`${s.name} akan dihapus permanen dan tidak bisa dikembalikan.`}
+              confirmLabel="Hapus"
+              cancelLabel="Batal"
+              onConfirm={() => {
+                const r = deleteStore(id);
+                if (r.ok) {
+                  toast.success("Pelanggan dihapus", { description: s.name });
+                  router.push("/pelanggan");
+                } else {
+                  toast.error("Pelanggan tidak bisa dihapus", { description: r.error });
+                }
+              }}
+            />
+          </ModalTrigger>
+        ) : null}
+      </div>
 
       <div className="flex flex-col">
         <SectionTitle>Riwayat pesanan</SectionTitle>
@@ -77,6 +130,7 @@ export function StoreScreen({ id }: { id: string }) {
         remaining={owed}
         onPay={(amount) => recordStorePayment(id, amount)}
       />
+      <CustomerDrawer isOpen={editing} onOpenChange={setEditing} store={s} />
     </div>
   );
 }

@@ -6,13 +6,16 @@ import {
   addStore,
   adjustStock,
   createOrder,
+  deleteStore,
   deliverOrder,
   recordPayment,
   recordStorePayment,
   remaining,
+  setStoreArchived,
   stockByProduct,
   stockStatus,
   totalOutstanding,
+  updateStore,
   type Ctx,
 } from "./domain.ts";
 import type { AppState, Result } from "./types.ts";
@@ -109,6 +112,36 @@ test("status stok: aman di atas minimum, menipis di bawah, habis di 0", () => {
   assert.equal(stockStatus(10, 10), "aman", "sama dengan minimum masih aman");
   assert.equal(stockStatus(5, 10), "menipis");
   assert.equal(stockStatus(0, 10), "habis");
+});
+
+test("ubah toko mengganti data dan menolak nama duplikat", () => {
+  const { s, c, storeId } = setup();
+  const r = unwrap(addStore(s, { name: "Toko Lain", area: "Pasar" }, c));
+  const after = unwrap(updateStore(r.state, storeId, { name: "Toko Barokah", area: "Gang Melati", phone: "0812" }));
+  const toko = after.stores.find((t) => t.id === storeId);
+  assert.equal(toko?.name, "Toko Barokah");
+  assert.equal(toko?.area, "Gang Melati");
+  assert.equal(updateStore(after, storeId, { name: "Toko Lain", area: "" }).ok, false, "nama yang sudah dipakai ditolak");
+  assert.equal(updateStore(after, storeId, { name: "  ", area: "" }).ok, false, "nama kosong ditolak");
+});
+
+test("hapus toko tanpa pesanan berhasil, yang punya riwayat ditolak", () => {
+  const { s, c, productId, storeId } = setup();
+  const tanpaPesanan = unwrap(deleteStore(s, storeId));
+  assert.equal(tanpaPesanan.stores.some((t) => t.id === storeId), false);
+  const { state, order } = unwrap(createOrder(s, { storeId, deliveryDate: "2026-11-25", items: [{ productId, qtyDus: 1 }] }, c));
+  assert.ok(order);
+  const r = deleteStore(state, storeId);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.error : "", /Arsipkan/);
+});
+
+test("arsip toko menandai tanpa menghapus riwayat", () => {
+  const { s, storeId } = setup();
+  const archived = unwrap(setStoreArchived(s, storeId, true));
+  assert.equal(archived.stores.find((t) => t.id === storeId)?.archived, true);
+  const active = unwrap(setStoreArchived(archived, storeId, false));
+  assert.equal(active.stores.find((t) => t.id === storeId)?.archived, undefined);
 });
 
 test("hitung ulang stok menyimpan selisih", () => {

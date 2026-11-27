@@ -148,12 +148,47 @@ export function adjustStock(state: AppState, productId: ID, countedQty: number, 
 
 /* ---------------------------------------------------------------- stores */
 
-export function addStore(state: AppState, input: Omit<Store, "id">, ctx: Ctx): Result<{ state: AppState; store: Store }> {
+export interface StoreInput {
+  name: string;
+  area: string;
+  phone?: string;
+  notes?: string;
+}
+
+function validateStore(state: AppState, input: StoreInput, excludeId?: ID): string | null {
   const name = input.name.trim();
-  if (!name) return fail("Nama toko wajib diisi.");
-  if (state.stores.some((s) => s.name.toLowerCase() === name.toLowerCase())) return fail("Toko dengan nama ini sudah ada.");
-  const store: Store = { ...input, id: ctx.id(), name };
+  if (!name) return "Nama toko wajib diisi.";
+  if (state.stores.some((s) => s.id !== excludeId && s.name.toLowerCase() === name.toLowerCase())) return "Toko dengan nama ini sudah ada.";
+  return null;
+}
+
+export function addStore(state: AppState, input: StoreInput, ctx: Ctx): Result<{ state: AppState; store: Store }> {
+  const err = validateStore(state, input);
+  if (err) return fail(err);
+  const store: Store = { ...input, id: ctx.id(), name: input.name.trim() };
   return ok({ state: { ...state, stores: [...state.stores, store] }, store });
+}
+
+export function updateStore(state: AppState, id: ID, input: StoreInput): Result<AppState> {
+  if (!state.stores.some((s) => s.id === id)) return fail("Toko tidak ditemukan.");
+  const err = validateStore(state, input, id);
+  if (err) return fail(err);
+  const clean = { name: input.name.trim(), area: input.area.trim(), phone: input.phone?.trim() || undefined, notes: input.notes?.trim() || undefined };
+  return ok({ ...state, stores: state.stores.map((s) => (s.id === id ? { ...s, ...clean } : s)) });
+}
+
+export function setStoreArchived(state: AppState, id: ID, archived: boolean): Result<AppState> {
+  if (!state.stores.some((s) => s.id === id)) return fail("Toko tidak ditemukan.");
+  return ok({ ...state, stores: state.stores.map((s) => (s.id === id ? { ...s, archived: archived || undefined } : s)) });
+}
+
+/** Permanent delete is only safe before the store has any order history. */
+export function deleteStore(state: AppState, id: ID): Result<AppState> {
+  if (!state.stores.some((s) => s.id === id)) return fail("Toko tidak ditemukan.");
+  if (state.orders.some((o) => o.storeId === id) || state.payments.some((p) => p.storeId === id)) {
+    return fail("Toko punya riwayat pesanan. Arsipkan saja agar riwayat tetap utuh.");
+  }
+  return ok({ ...state, stores: state.stores.filter((s) => s.id !== id) });
 }
 
 /* ---------------------------------------------------------------- orders */

@@ -28,7 +28,10 @@ interface StoreValue {
   updateProduct: (id: ID, input: domain.ProductInput) => Result<AppState>;
   addStockIn: (productId: ID, qty: number, note: string) => Result<AppState>;
   adjustStock: (productId: ID, counted: number, note: string) => Result<AppState>;
-  addStore: (input: Omit<Store, "id">) => Result<{ state: AppState; store: Store }>;
+  addStore: (input: domain.StoreInput) => Result<{ state: AppState; store: Store }>;
+  updateStore: (id: ID, input: domain.StoreInput) => Result<AppState>;
+  setStoreArchived: (id: ID, archived: boolean) => Result<AppState>;
+  deleteStore: (id: ID) => Result<AppState>;
   createOrder: (input: domain.OrderInput) => Result<{ state: AppState; order: AppState["orders"][number] }>;
   cancelOrder: (orderId: ID) => Result<AppState>;
   deliverOrder: (orderId: ID, method: PaymentMethod | undefined) => Result<AppState>;
@@ -77,6 +80,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addStockIn: (pid, qty, note) => run((s) => domain.addStockIn(s, pid, qty, note, newCtx()), same),
       adjustStock: (pid, counted, note) => run((s) => domain.adjustStock(s, pid, counted, note, newCtx()), same),
       addStore: (input) => run((s) => domain.addStore(s, input, newCtx()), (v) => v.state),
+      updateStore: (id, input) => run((s) => domain.updateStore(s, id, input), same),
+      setStoreArchived: (id, archived) => run((s) => domain.setStoreArchived(s, id, archived), same),
+      deleteStore: (id) => run((s) => domain.deleteStore(s, id), same),
       createOrder: (input) => run((s) => domain.createOrder(s, input, newCtx()), (v) => v.state),
       cancelOrder: (id) => run((s) => domain.cancelOrder(s, id), same),
       deliverOrder: (id, method) => run((s) => domain.deliverOrder(s, id, method, newCtx()), same),
