@@ -23,8 +23,8 @@ export function StoreScreen({ id }: { id: string }) {
   if (!s) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title="Toko" back="/bon" />
-        <EmptyState icon={RiStore2Line} title="Toko tidak ditemukan" />
+        <PageHeader title="Pelanggan" back="/pelanggan" />
+        <EmptyState icon={RiStore2Line} title="Pelanggan tidak ditemukan" />
       </div>
     );
   }
@@ -33,7 +33,7 @@ export function StoreScreen({ id }: { id: string }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={s.name} subtitle={s.area || undefined} back="/bon" />
+      <PageHeader title={s.name} subtitle={s.area || undefined} back="/pelanggan" />
 
       <Card className="flex flex-col gap-4">
         <div className="flex items-end justify-between gap-3">
