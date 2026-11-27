@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { RiCheckLine, RiCloseLine, RiFileList3Line, RiWallet3Line } from "@remixicon/react";
+import { RiArrowGoBackLine, RiCheckLine, RiCloseLine, RiEditLine, RiFileList3Line, RiWallet3Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
+import { EditOrderDrawer } from "@/components/app/edit-order-drawer";
 import { Card, EmptyState, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
@@ -33,10 +34,11 @@ const entryColumns = entryCol.columns([
 ]);
 
 export function OrderScreen({ id }: { id: string }) {
-  const { state, cancelOrder, recordPayment } = useStore();
+  const { state, cancelOrder, recordPayment, revertDelivery, reopenOrder } = useStore();
   const { product, store, paymentFor } = useLookups();
   const [delivering, setDelivering] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [editing, setEditing] = useState(false);
   const order = state.orders.find((o) => o.id === id);
 
   if (!order) {
@@ -72,7 +74,7 @@ export function OrderScreen({ id }: { id: string }) {
         {order.status === "confirmed" ? (
           <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
             <ModalTrigger>
-              <Button variant="secondary" leadingIcon={RiCloseLine} className="h-11">Batalkan</Button>
+              <Button variant="ghost" leadingIcon={RiCloseLine} className="h-11">Batalkan</Button>
               <AlertDialog
                 title="Batalkan pesanan?"
                 description="Pesanan tidak akan muncul di daftar kirim. Stok tidak berubah."
@@ -85,11 +87,45 @@ export function OrderScreen({ id }: { id: string }) {
                 }}
               />
             </ModalTrigger>
-            <Button leadingIcon={RiCheckLine} onClick={() => setDelivering(true)} className="h-11">Tandai terkirim</Button>
+            <Button variant="secondary" leadingIcon={RiEditLine} onClick={() => setEditing(true)} className="h-11">Ubah</Button>
+            <Button leadingIcon={RiCheckLine} onClick={() => setDelivering(true)} className="col-span-2 h-11 sm:col-span-1">Tandai terkirim</Button>
           </div>
         ) : null}
         {payment && left > 0 ? (
           <Button leadingIcon={RiWallet3Line} onClick={() => setPaying(true)} className="h-11">Catat pembayaran bon</Button>
+        ) : null}
+        {order.status === "delivered" ? (
+          <ModalTrigger>
+            <Button variant="ghost" size="small" leadingIcon={RiArrowGoBackLine} className="self-end">Kembali ke belum dikirim</Button>
+            <AlertDialog
+              title="Kembalikan ke belum dikirim?"
+              description={`Stok ${formatDus(orderDus(order))} kembali ke gudang dan catatan pembayarannya dihapus. Pesanan bisa diubah atau dikirim ulang.`}
+              confirmLabel="Kembalikan"
+              cancelLabel="Batal"
+              onConfirm={() => {
+                const r = revertDelivery(order.id);
+                if (r.ok) toast.info("Pesanan kembali ke belum dikirim");
+                else toast.error(r.error);
+              }}
+            />
+          </ModalTrigger>
+        ) : null}
+        {order.status === "cancelled" ? (
+          <ModalTrigger>
+            <Button variant="ghost" size="small" leadingIcon={RiArrowGoBackLine} className="self-end">Buka kembali pesanan</Button>
+            <AlertDialog
+              variant="default"
+              title="Buka kembali pesanan?"
+              description="Pesanan kembali berstatus belum dikirim dan bisa diubah atau dikirim."
+              confirmLabel="Buka kembali"
+              cancelLabel="Batal"
+              onConfirm={() => {
+                const r = reopenOrder(order.id);
+                if (r.ok) toast.info("Pesanan dibuka kembali");
+                else toast.error(r.error);
+              }}
+            />
+          </ModalTrigger>
         ) : null}
       </Card>
 
@@ -132,6 +168,9 @@ export function OrderScreen({ id }: { id: string }) {
       <ListRow href={`/toko/${order.storeId}`} title="Lihat pelanggan" subtitle={s?.area} className="rounded-3xl border border-border-button-default bg-background-primary-default" />
 
       <DeliverDialog order={order} isOpen={delivering} onOpenChange={setDelivering} />
+      {order.status === "confirmed" ? (
+        <EditOrderDrawer order={order} isOpen={editing} onOpenChange={setEditing} />
+      ) : null}
       {payment ? (
         <PayDrawer
           isOpen={paying}

@@ -57,7 +57,14 @@ export function ProductScreen({ id }: { id: string }) {
   const orderStore = (orderId?: string) => store(state.orders.find((o) => o.id === orderId)?.storeId ?? "")?.name;
   const history: MovementRow[] = state.movements
     .filter((m) => m.productId === id)
-    .map((m) => ({ movement: m, label: m.type === "delivery" ? `Dikirim ke ${orderStore(m.orderId) ?? "toko"}` : MOVEMENT_LABEL[m.type] }));
+    .map((m) => ({
+      movement: m,
+      label: m.type !== "delivery"
+        ? MOVEMENT_LABEL[m.type]
+        : m.qtyDus > 0
+          ? "Pengiriman dibatalkan"
+          : `Dikirim ke ${orderStore(m.orderId) ?? "toko"}`,
+    }));
 
   return (
     <div className="flex flex-col gap-5">

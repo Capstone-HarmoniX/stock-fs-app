@@ -217,6 +217,27 @@ export function createOrder(state: AppState, input: OrderInput, ctx: Ctx): Resul
   return ok({ state: { ...state, orders: [...state.orders, order] }, order });
 }
 
+/** Edit a pending order's date and items. Existing lines keep their agreed price; new lines use the current product price. */
+export function updateOrder(state: AppState, orderId: ID, input: Omit<OrderInput, "storeId">): Result<AppState> {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return fail("Pesanan tidak ditemukan.");
+  if (order.status !== "confirmed") return fail("Hanya pesanan yang belum dikirim yang bisa diubah.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.deliveryDate)) return fail("Pilih tanggal kirim.");
+  if (input.items.length === 0) return fail("Tambahkan minimal satu produk.");
+  const seen = new Set<ID>();
+  const items: OrderItem[] = [];
+  for (const i of input.items) {
+    const product = state.products.find((p) => p.id === i.productId);
+    if (!product) return fail("Produk tidak ditemukan.");
+    if (seen.has(i.productId)) return fail(`${product.name} dimasukkan dua kali.`);
+    if (!isValidQty(i.qtyDus)) return fail(`Jumlah ${product.name} harus angka bulat lebih dari 0.`);
+    seen.add(i.productId);
+    const existing = order.items.find((x) => x.productId === i.productId);
+    items.push({ productId: i.productId, qtyDus: i.qtyDus, pricePerDus: existing?.pricePerDus ?? product.pricePerDus });
+  }
+  return ok({ ...state, orders: state.orders.map((o) => (o.id === orderId ? { ...o, deliveryDate: input.deliveryDate, items } : o)) });
+}
+
 export function cancelOrder(state: AppState, orderId: ID): Result<AppState> {
   const order = state.orders.find((o) => o.id === orderId);
   if (!order) return fail("Pesanan tidak ditemukan.");
@@ -269,6 +290,30 @@ export function deliverOrder(state: AppState, orderId: ID, method: PaymentMethod
     ],
     payments: [...state.payments, payment],
   });
+}
+
+/** Undo a delivery: stock comes back, the payment record is removed, the order is pending again. */
+export function revertDelivery(state: AppState, orderId: ID, ctx: Ctx): Result<AppState> {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return fail("Pesanan tidak ditemukan.");
+  if (order.status !== "delivered") return fail("Hanya pesanan terkirim yang bisa dikembalikan.");
+  return ok({
+    ...state,
+    orders: state.orders.map((o) => (o.id === orderId ? { ...o, status: "confirmed" as const, deliveredAt: undefined } : o)),
+    movements: [
+      ...state.movements,
+      ...order.items.map((i) => ({ id: ctx.id(), productId: i.productId, type: "delivery" as const, qtyDus: i.qtyDus, orderId, note: "Pengiriman dibatalkan", createdAt: ctx.now })),
+    ],
+    payments: state.payments.filter((p) => p.orderId !== orderId),
+  });
+}
+
+/** Reopen a cancelled order so it can be edited and delivered again. */
+export function reopenOrder(state: AppState, orderId: ID): Result<AppState> {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return fail("Pesanan tidak ditemukan.");
+  if (order.status !== "cancelled") return fail("Hanya pesanan batal yang bisa dibuka kembali.");
+  return ok({ ...state, orders: state.orders.map((o) => (o.id === orderId ? { ...o, status: "confirmed" as const } : o)) });
 }
 
 /* ---------------------------------------------------------------- payments */

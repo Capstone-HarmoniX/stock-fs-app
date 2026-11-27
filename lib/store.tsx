@@ -33,8 +33,11 @@ interface StoreValue {
   setStoreArchived: (id: ID, archived: boolean) => Result<AppState>;
   deleteStore: (id: ID) => Result<AppState>;
   createOrder: (input: domain.OrderInput) => Result<{ state: AppState; order: AppState["orders"][number] }>;
+  updateOrder: (orderId: ID, input: Omit<domain.OrderInput, "storeId">) => Result<AppState>;
   cancelOrder: (orderId: ID) => Result<AppState>;
   deliverOrder: (orderId: ID, method: PaymentMethod | undefined) => Result<AppState>;
+  revertDelivery: (orderId: ID) => Result<AppState>;
+  reopenOrder: (orderId: ID) => Result<AppState>;
   recordPayment: (paymentId: ID, amount: number) => Result<AppState>;
   recordStorePayment: (storeId: ID, amount: number) => Result<AppState>;
   resetDemo: () => void;
@@ -84,8 +87,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setStoreArchived: (id, archived) => run((s) => domain.setStoreArchived(s, id, archived), same),
       deleteStore: (id) => run((s) => domain.deleteStore(s, id), same),
       createOrder: (input) => run((s) => domain.createOrder(s, input, newCtx()), (v) => v.state),
+      updateOrder: (id, input) => run((s) => domain.updateOrder(s, id, input), same),
       cancelOrder: (id) => run((s) => domain.cancelOrder(s, id), same),
       deliverOrder: (id, method) => run((s) => domain.deliverOrder(s, id, method, newCtx()), same),
+      revertDelivery: (id) => run((s) => domain.revertDelivery(s, id, newCtx()), same),
+      reopenOrder: (id) => run((s) => domain.reopenOrder(s, id), same),
       recordPayment: (id, amount) => run((s) => domain.recordPayment(s, id, amount, newCtx()), same),
       recordStorePayment: (id, amount) => run((s) => domain.recordStorePayment(s, id, amount, newCtx()), same),
       resetDemo: () => setState(buildSeed()),

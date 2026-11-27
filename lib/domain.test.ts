@@ -5,16 +5,21 @@ import {
   addStockIn,
   addStore,
   adjustStock,
+  cancelOrder,
   createOrder,
   deleteStore,
   deliverOrder,
   recordPayment,
   recordStorePayment,
   remaining,
+  reopenOrder,
+  revertDelivery,
   setStoreArchived,
   stockByProduct,
   stockStatus,
   totalOutstanding,
+  updateOrder,
+  updateProduct,
   updateStore,
   type Ctx,
 } from "./domain.ts";
@@ -142,6 +147,50 @@ test("arsip toko menandai tanpa menghapus riwayat", () => {
   assert.equal(archived.stores.find((t) => t.id === storeId)?.archived, true);
   const active = unwrap(setStoreArchived(archived, storeId, false));
   assert.equal(active.stores.find((t) => t.id === storeId)?.archived, undefined);
+});
+
+test("ubah pesanan mengganti tanggal dan barang, harga lama dipertahankan", () => {
+  const { s, c, productId, storeId } = setup();
+  const { state, order } = unwrap(createOrder(s, { storeId, deliveryDate: "2026-11-25", items: [{ productId, qtyDus: 5 }] }, c));
+  // Harga produk naik setelah pesanan dibuat.
+  const after = unwrap(updateProduct(state, productId, { ...tehGelas, pricePerDus: 25000 }));
+  const edited = unwrap(updateOrder(after, order.id, { deliveryDate: "2026-11-27", items: [{ productId, qtyDus: 8 }] }));
+  const updated = edited.orders.find((o) => o.id === order.id);
+  assert.equal(updated?.deliveryDate, "2026-11-27");
+  assert.equal(updated?.items[0].qtyDus, 8);
+  assert.equal(updated?.items[0].pricePerDus, 20000, "harga saat pesanan dibuat tetap dipakai");
+});
+
+test("pesanan terkirim atau batal tidak bisa diubah", () => {
+  const { s, c, productId, storeId } = setup();
+  const { state, order } = unwrap(createOrder(s, { storeId, deliveryDate: "2026-11-25", items: [{ productId, qtyDus: 1 }] }, c));
+  const delivered = unwrap(deliverOrder(state, order.id, "cash", c));
+  assert.equal(updateOrder(delivered, order.id, { deliveryDate: "2026-11-27", items: [{ productId, qtyDus: 2 }] }).ok, false);
+  assert.equal(updateOrder(state, order.id, { deliveryDate: "2026-11-27", items: [] }).ok, false, "barang kosong ditolak");
+});
+
+test("pengiriman dikembalikan: stok balik, bon hilang, pesanan menunggu lagi", () => {
+  const { s, c, productId, storeId } = setup(50);
+  const { state, order } = unwrap(createOrder(s, { storeId, deliveryDate: "2026-11-25", items: [{ productId, qtyDus: 10 }] }, c));
+  const delivered = unwrap(deliverOrder(state, order.id, "bon", c));
+  assert.equal(stockByProduct(delivered).get(productId), 40);
+  assert.equal(delivered.payments.length, 1);
+  const reverted = unwrap(revertDelivery(delivered, order.id, c));
+  const updated = reverted.orders.find((o) => o.id === order.id);
+  assert.equal(updated?.status, "confirmed");
+  assert.equal(updated?.deliveredAt, undefined);
+  assert.equal(stockByProduct(reverted).get(productId), 50, "stok kembali seperti sebelum kirim");
+  assert.equal(reverted.payments.length, 0, "catatan pembayaran dihapus");
+  assert.equal(revertDelivery(reverted, order.id, c).ok, false, "tidak bisa dikembalikan dua kali");
+});
+
+test("pesanan batal bisa dibuka kembali", () => {
+  const { s, c, productId, storeId } = setup();
+  const { state, order } = unwrap(createOrder(s, { storeId, deliveryDate: "2026-11-25", items: [{ productId, qtyDus: 1 }] }, c));
+  const cancelled = unwrap(cancelOrder(state, order.id));
+  const reopened = unwrap(reopenOrder(cancelled, order.id));
+  assert.equal(reopened.orders.find((o) => o.id === order.id)?.status, "confirmed");
+  assert.equal(reopenOrder(reopened, order.id).ok, false, "pesanan aktif tidak bisa dibuka kembali");
 });
 
 test("hitung ulang stok menyimpan selisih", () => {
