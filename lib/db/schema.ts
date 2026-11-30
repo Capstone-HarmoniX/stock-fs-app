@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -87,6 +88,7 @@ export const products = pgTable(
     categoryId: uuid("category_id").notNull().references(() => categories.id, { onDelete: "restrict" }),
     pricePerDusRp: integer("price_per_dus_rp").notNull(),
     minStockDus: integer("min_stock_dus").notNull().default(0),
+    archived: boolean("archived").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     createdBy: userRef("created_by"),
@@ -110,6 +112,7 @@ export const stores = pgTable(
     area: text("area").notNull().default(""),
     phone: text("phone"),
     notes: text("notes"),
+    archived: boolean("archived").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     createdBy: userRef("created_by"),
@@ -192,7 +195,7 @@ export const stockMovements = pgTable(
         WHEN 'initial' THEN ${t.qtyDus} > 0
         WHEN 'in' THEN ${t.qtyDus} > 0
         WHEN 'out' THEN ${t.qtyDus} < 0
-        WHEN 'delivery' THEN ${t.qtyDus} < 0
+        WHEN 'delivery' THEN ${t.qtyDus} < 0 OR (${t.qtyDus} > 0 AND ${t.note} IS NOT NULL)
         ELSE ${t.qtyDus} <> 0 END`,
     ),
     check("stock_movements_delivery_has_order", sql`(${t.type} = 'delivery') = (${t.orderId} IS NOT NULL)`),
