@@ -109,12 +109,19 @@ async function send<T>(path: string, options: RequestOptions, token: string | nu
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["content-type"] = "application/json";
   if (options.auth !== false && token) headers["authorization"] = `Bearer ${token}`;
-  const res = await fetch(buildUrl(path, options.query), {
-    method: options.method ?? "GET",
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    signal: options.signal,
-  });
+  let res: Response;
+  try {
+    res = await fetch(buildUrl(path, options.query), {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
+    });
+  } catch (err) {
+    // Abort (navigation/cleanup) and network failures are not API errors.
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError("99", "Tidak bisa terhubung ke server. Coba lagi.", 0);
+  }
   // Every endpoint returns the envelope, including errors; parse defensively.
   try {
     return (await res.json()) as Envelope<T>;

@@ -48,9 +48,11 @@ export function SessionGuard({ children }: { children: ReactNode }) {
         setUser(u);
         setChecked(true);
       })
-      .catch(() => {
+      .catch((err) => {
+        // Ignore aborts from Strict Mode remount / navigation cleanup.
         if (controller.signal.aborted) return;
-        // Any auth failure (18 already cleared the session in the client) → login.
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        // A real auth failure (18 already cleared the session) → login.
         goToLogin();
       });
 
