@@ -65,6 +65,7 @@ Related docs: [`API_CONTRACT.md`](./API_CONTRACT.md) (every field), [`BACKEND.md
 | 22 | 409 | Order cancelled | Toast, then refetch |
 | 23 | 400 | Recount equals current stock | Inline in the recount drawer |
 | 24 | 400 | Payment more than remaining bon | Inline in the pay drawer |
+| 25 | 409 | [v1.4] Delete blocked: the product / store has history | Toast with `responseMessage`, offer **Arsipkan** instead (§9) |
 | 99 | 500 | Server error | Generic toast "Coba lagi" |
 
 ---
@@ -295,6 +296,7 @@ A `refresh()` per screen is enough. If it gets messy, [TanStack Query](https://t
 7. Payments record a **date**, not a time.
 8. New: **Barang keluar** (damaged / lost stock).
 9. Deliveries are **all or nothing**: one short item rejects the whole delivery. Stock never goes below 0.
+10. [v1.4] **Undoing a delivery keeps the bill** (it belongs to the order, see 2). Only the stock comes back. Reopening a cancelled order brings its bon back.
 
 ---
 
@@ -313,3 +315,70 @@ A `refresh()` per screen is enough. If it gets messy, [TanStack Query](https://t
 - [ ] Dark mode + mobile still fine (BoardUI tokens only, see `AGENTS.md`)
 
 Questions about the API → ask me (Zaky). Field-level details are in `/docs` and [`API_CONTRACT.md`](./API_CONTRACT.md).
+
+---
+
+## 9. v1.4: archive, delete, order edits
+
+Added 2026-12-01 (PR #5). The UI for these already exists from PR #4 and runs on demo data; this section maps each button to its endpoint. Full rules: [`API_CONTRACT.md`](./API_CONTRACT.md) §4.1, examples in `/docs`.
+
+### 9.1 What replaces what
+
+| Screen · button | Demo call | API call | Errors to handle |
+|---|---|---|---|
+| Product page · **Arsipkan / Aktifkan kembali** | `setProductArchived(id, v)` | `PATCH /products/{id}` `{ archived: v }` → updated product | 13 |
+| Product page · **Hapus** | `deleteProduct(id)` | `DELETE /products/{id}` → `{ productId }` | **25**, 13 |
+| Store page · **Arsipkan / Aktifkan kembali** | `setStoreArchived(id, v)` | `PATCH /stores/{id}` `{ archived: v }` → updated store | 13 |
+| Store page · **Hapus** | `deleteStore(id)` | `DELETE /stores/{id}` → `{ storeId }` | **25**, 13 |
+| Order page · **Ubah pesanan** (`edit-order-drawer.tsx`) | `updateOrder(id, { deliveryDate, items })` | `PATCH /orders/{id}` `{ scheduledDeliveryDate, items }` → order as in `GET /orders/{id}` | 11, 12, 13, 20, 22, **24** |
+| Order page · **Kembali ke belum dikirim** | `revertDelivery(id)` | `POST /orders/{id}/revert-delivery` → `{ orderId, status: "dipesan", stockAfter[] }` | 20, 22 |
+| Order page · **Buka kembali pesanan** | `reopenOrder(id)` | `POST /orders/{id}/reopen` → `{ orderId, status: "dipesan" }` | 20, 22 |
+
+Every product and store in API responses now has `archived: boolean`.
+
+### 9.2 Lists and pickers
+
+`GET /products` and `GET /stores` take `archived`:
+
+| Query | Returns | Use for |
+|---|---|---|
+| *(omitted)* | everything | Stock list (`stock-screen.tsx`) and pelanggan list (`customers-screen.tsx`): they show active + *Arsip (n)* together, so fetch once and split client-side like today |
+| `archived=false` | active only | New-order drawer product and store pickers |
+| `archived=true` | archived only | If you'd rather load the *Arsip* tab lazily |
+
+Edit-order drawer: keep showing lines already on the order even if that product is archived since, but only offer **active** products for new lines (today it lists all products).
+
+### 9.3 Things the demo did differently
+
+1. **Showing the Hapus button.** The demo hides it with `inOrders` / `canDelete`, computed from local state. The API has no "has history" field:
+   - Product: show **Hapus** always and handle **25** with a toast (`responseMessage` already says "Arsipkan saja"). There's no orders-by-product filter to check beforehand.
+   - Store: either do the same, or keep `canDelete` with `GET /orders?storeId={id}&limit=1` → `data.total === 0`.
+   - After a successful delete, `router.push("/stok")` / `router.push("/pelanggan")` as today.
+2. **Revert dialog copy** in `order-screen.tsx` says "catatan pembayarannya dihapus". That's no longer true: the bill and any payments stay. Suggested: *"Stok {n} dus kembali ke gudang. Pesanan bisa diubah atau dikirim ulang."*
+3. **Edit order field names:** `deliveryDate` → `scheduledDeliveryDate` (`YYYY-MM-DD`, ≥ `orderDate`, or `null` to clear). `items` replaces the whole list: send every line, not just the changed ones.
+4. **Edit order prices:** same rule as the drawer's preview. Existing lines keep their price, new lines use the current one. Use the returned `totalRp` after saving.
+5. **Edit order and the bill:** a cash order stays lunas at the new total. For a bon order that's already partly paid, the new total can't be below `paidRp`; the API returns **24**. Show it inline in the drawer and keep it open.
+6. **Stock history after a revert:** the product page's movements show the delivery *and* its reversal, as `source: "delivery"`, `type: "in"`, `note: "Pengiriman dibatalkan"`, with the same `referenceId`. Suggested label: *"Pengiriman dibatalkan ({customerName})"* when `source === "delivery" && type === "in"`.
+
+### 9.4 Refetch after each action
+
+| Action | Refetch |
+|---|---|
+| archive / unarchive product | that product, products list, dashboard |
+| delete product | products list (then navigate away) |
+| archive / unarchive / delete store | that store, stores list |
+| edit order | that order, orders list, products (reserved stock), bon list if it's a bon |
+| revert delivery | that order, orders list, products (stock + reserved), dashboard |
+| reopen order | that order, orders list, products (reserved), bon list, dashboard |
+
+### 9.5 Checklist
+
+- [ ] Archive a product → gone from the stock list and order pickers, visible under *Arsip*, stock unchanged; unarchive brings it back
+- [ ] Delete a product that was never ordered → removed, redirected to `/stok`
+- [ ] Delete a product that was ordered → 25 toast, nothing removed
+- [ ] Same three for a store (`/pelanggan`)
+- [ ] Edit a pending order (date + add a line) → old line keeps its price, total updates, list and detail match
+- [ ] Edit a part-paid bon below what's paid → 24 inline, drawer stays open
+- [ ] Revert a delivered order → stock comes back, order is *Belum dikirim*, bill unchanged, history shows the reversal
+- [ ] Reopen a cancelled order → *Belum dikirim*, bon is back in the bon list and payable
+
