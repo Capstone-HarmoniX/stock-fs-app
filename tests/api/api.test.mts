@@ -21,6 +21,8 @@ const storePay = await import("@/app/api/v1/stores/[storeId]/payments/route");
 const orders = await import("@/app/api/v1/orders/route");
 const order = await import("@/app/api/v1/orders/[orderId]/route");
 const cancel = await import("@/app/api/v1/orders/[orderId]/cancel/route");
+const revert = await import("@/app/api/v1/orders/[orderId]/revert-delivery/route");
+const reopen = await import("@/app/api/v1/orders/[orderId]/reopen/route");
 const deliver = await import("@/app/api/v1/orders/[orderId]/deliver/route");
 const shortages = await import("@/app/api/v1/orders/[orderId]/shortages/route");
 const payFull = await import("@/app/api/v1/orders/[orderId]/payment/route");
@@ -334,6 +336,154 @@ describe("dashboard", () => {
     assert.equal(r.data.bonStoreCount, 1);
     for (const k of ["totalOrders", "totalSoldDus", "totalBonRp", "lowStockCount", "salesByProduct", "stockByProduct", "salesTrend"]) assert.ok(k in r.data, k);
     assert.equal(r.data.weeklySalesRp.length, 6);
+  });
+});
+
+describe("v1.4: archive, delete, order edits", () => {
+  const names = (r: { data: { items: { name: string }[] } }) => r.data.items.map((x) => x.name);
+
+  it("archives a product: hidden from archived=false, kept with stock and history", async () => {
+    const c = await call(products.POST, { token, body: { name: "Sirup Arsip", category: "Sirup", initialStockDus: 5, pricePerDusRp: 50000 } });
+    ids.syrup = c.data.productId;
+    let r = await call(product.PATCH, { token, params: { productId: ids.syrup }, body: { archived: true } });
+    assert.equal(r.code, "00", r.message);
+    assert.deepEqual([r.data.archived, r.data.stockDus], [true, 5]);
+
+    assert.ok(names(await call(products.GET, { token, query: { archived: true, limit: 100 } })).includes("Sirup Arsip"));
+    assert.ok(!names(await call(products.GET, { token, query: { archived: false, limit: 100 } })).includes("Sirup Arsip"));
+    const all = await call(products.GET, { token, query: { limit: 100 } });
+    assert.ok(names(all).includes("Sirup Arsip"), "no filter = all");
+    assert.equal(all.data.items.find((x: { name: string }) => x.name === "Air Mineral Gelas 240 ml").archived, false);
+
+    r = await call(product.PATCH, { token, params: { productId: ids.syrup }, body: { archived: "maybe" } });
+    assert.deepEqual([r.code, r.message], ["12", "Format archived tidak valid."]);
+    r = await call(product.PATCH, { token, params: { productId: ids.syrup }, body: { archived: null } });
+    assert.equal(r.code, "11");
+    r = await call(product.PATCH, { token, params: { productId: ids.syrup }, body: { archived: false } });
+    assert.equal(r.data.archived, false);
+    const a = await call(audit.GET, { token, query: { entity: "product", entityId: ids.syrup } });
+    assert.ok(a.data.items.some((x: { changes: Record<string, unknown> }) => "archived" in x.changes));
+  });
+
+  it("deletes a product only when it was never in an order (25 otherwise)", async () => {
+    const r = await call(product.DELETE, { token, params: { productId: ids.syrup } });
+    assert.deepEqual([r.code, r.message, r.data], ["00", "Produk berhasil dihapus.", { productId: ids.syrup }]);
+    assert.equal((await call(product.GET, { token, params: { productId: ids.syrup } })).code, "13");
+    assert.equal((await call(movements.GET, { token, query: { productId: ids.syrup } })).data.total, 0);
+    assert.equal((await call(product.DELETE, { token, params: { productId: ids.syrup } })).code, "13");
+
+    const used = await call(product.DELETE, { token, params: { productId: ids.water } });
+    assert.deepEqual([used.status, used.code], [409, "25"]);
+    assert.equal((await call(product.GET, { token, params: { productId: ids.water } })).code, "00");
+  });
+
+  it("archives and deletes stores with the same rules", async () => {
+    const c = await call(stores.POST, { token, body: { name: "Toko Arsip" } });
+    ids.archStore = c.data.storeId;
+    const r = await call(store.PATCH, { token, params: { storeId: ids.archStore }, body: { archived: true } });
+    assert.deepEqual([r.code, r.data.archived], ["00", true]);
+    assert.deepEqual(names(await call(stores.GET, { token, query: { archived: true } })), ["Toko Arsip"]);
+    assert.ok(!names(await call(stores.GET, { token, query: { archived: false, limit: 100 } })).includes("Toko Arsip"));
+
+    const d = await call(store.DELETE, { token, params: { storeId: ids.archStore } });
+    assert.deepEqual([d.code, d.data], ["00", { storeId: ids.archStore }]);
+    assert.equal((await call(store.GET, { token, params: { storeId: ids.archStore } })).code, "13");
+    const used = await call(store.DELETE, { token, params: { storeId: ids.barokah } });
+    assert.deepEqual([used.status, used.code], [409, "25"]);
+  });
+
+  it("edits a pending order: existing lines keep their price, new lines use today's", async () => {
+    const k = await call(products.POST, { token, body: { name: "Kopi Sachet", category: "Kopi", initialStockDus: 20, pricePerDusRp: 10000 } });
+    ids.coffee = k.data.productId;
+    const o = await call(orders.POST, { token, body: { storeId: ids.barokah, orderDate: "2026-11-20", paymentMethod: "bon", items: [{ productId: ids.coffee, qtyDus: 2 }] } });
+    ids.editOrder = o.data.orderId;
+    await call(product.PATCH, { token, params: { productId: ids.coffee }, body: { pricePerDusRp: 12000 } });
+    const waterPrice = (await call(product.GET, { token, params: { productId: ids.water } })).data.pricePerDusRp;
+
+    const r = await call(order.PATCH, {
+      token,
+      params: { orderId: ids.editOrder },
+      body: { scheduledDeliveryDate: "2026-11-22", items: [{ productId: ids.coffee, qtyDus: 3 }, { productId: ids.water, qtyDus: 1 }] },
+    });
+    assert.equal(r.code, "00", r.message);
+    assert.equal(r.message, "Pesanan berhasil diperbarui.");
+    assert.equal(r.data.scheduledDeliveryDate, "2026-11-22");
+    const price = Object.fromEntries(r.data.items.map((i: { productId: string; pricePerDusRp: number }) => [i.productId, i.pricePerDusRp]));
+    assert.deepEqual(price, { [ids.coffee]: 10000, [ids.water]: waterPrice });
+    assert.deepEqual([r.data.totalRp, r.data.remainingRp], [30000 + waterPrice, 30000 + waterPrice]);
+
+    const cleared = await call(order.PATCH, { token, params: { orderId: ids.editOrder }, body: { scheduledDeliveryDate: null } });
+    assert.deepEqual([cleared.data.scheduledDeliveryDate, cleared.data.items.length], [null, 2]);
+  });
+
+  it("validates order edits and refuses delivered (20) or cancelled (22) orders", async () => {
+    const at = (body: unknown, orderId = ids.editOrder) => call(order.PATCH, { token, params: { orderId }, body });
+    assert.equal((await at({ scheduledDeliveryDate: "2026-11-01" })).code, "12");
+    assert.equal((await at({ items: [] })).code, "11");
+    assert.equal((await at({ items: [{ productId: ids.coffee, qtyDus: 1 }, { productId: ids.coffee, qtyDus: 2 }] })).code, "12");
+    assert.equal((await at({ items: [{ productId: ids.coffee, qtyDus: 0 }] })).code, "12");
+    assert.equal((await at({ items: [{ productId: crypto.randomUUID(), qtyDus: 1 }] })).code, "13");
+    assert.equal((await at({ scheduledDeliveryDate: "2026-11-25" }, crypto.randomUUID())).code, "13");
+    assert.equal((await at({ scheduledDeliveryDate: "2026-11-25" }, ids.bonOrder)).code, "20");
+    assert.equal((await at({ scheduledDeliveryDate: "2026-11-25" }, ids.shortOrder)).code, "22");
+  });
+
+  it("keeps the bill in step: cash stays lunas, a bon can't drop below what's paid (24)", async () => {
+    const cash = await call(orders.POST, { token, body: { storeId: ids.barokah, orderDate: "2026-11-20", paymentMethod: "cash", items: [{ productId: ids.coffee, qtyDus: 2 }] } });
+    const r = await call(order.PATCH, { token, params: { orderId: cash.data.orderId }, body: { items: [{ productId: ids.coffee, qtyDus: 4 }] } });
+    assert.deepEqual([r.data.totalRp, r.data.paidRp, r.data.paymentStatus], [48000, 48000, "lunas"]);
+
+    const pay = await call(payPart.POST, { token, params: { orderId: ids.editOrder }, body: { amountRp: 30000 } });
+    assert.equal(pay.code, "00", pay.message);
+    const low = await call(order.PATCH, { token, params: { orderId: ids.editOrder }, body: { items: [{ productId: ids.coffee, qtyDus: 1 }] } });
+    assert.deepEqual([low.status, low.code], [400, "24"]);
+    const d = await call(order.GET, { token, params: { orderId: ids.editOrder } });
+    assert.equal(d.data.items.length, 2, "nothing changed");
+  });
+
+  it("reverts a delivery: stock comes back as an audited movement, order is pending again", async () => {
+    const o = await call(orders.POST, { token, body: { storeId: ids.barokah, orderDate: "2026-11-20", paymentMethod: "bon", items: [{ productId: ids.coffee, qtyDus: 2 }] } });
+    ids.revertOrder = o.data.orderId;
+    const stock = async () => (await call(product.GET, { token, params: { productId: ids.coffee } })).data.stockDus;
+    const before = await stock();
+    await call(deliver.POST, { token, params: { orderId: ids.revertOrder }, body: { deliveryDate: "2026-11-21" } });
+    assert.equal(await stock(), before - 2);
+
+    const r = await call(revert.POST, { token, params: { orderId: ids.revertOrder } });
+    assert.equal(r.code, "00", r.message);
+    assert.deepEqual(r.data, { orderId: ids.revertOrder, status: "dipesan", stockAfter: [{ productId: ids.coffee, stockDus: before }] });
+    assert.equal(await stock(), before);
+    const d = await call(order.GET, { token, params: { orderId: ids.revertOrder } });
+    assert.deepEqual([d.data.status, d.data.deliveredDate, d.data.deliveredAt, d.data.deliveredBy, d.data.remainingRp], ["dipesan", null, null, null, 24000]);
+
+    const m = await call(movements.GET, { token, query: { productId: ids.coffee, source: "delivery" } });
+    assert.deepEqual(
+      m.data.items.map((x: { type: string; qtyDus: number; note: string | null; referenceId: string }) => [x.type, x.qtyDus, x.note, x.referenceId]),
+      [["in", 2, "Pengiriman dibatalkan", ids.revertOrder], ["out", 2, null, ids.revertOrder]],
+    );
+    assert.equal((await call(revert.POST, { token, params: { orderId: ids.revertOrder } })).code, "20");
+    assert.equal((await call(revert.POST, { token, params: { orderId: ids.shortOrder } })).code, "22");
+
+    // Deliver and revert again: still balanced.
+    await call(deliver.POST, { token, params: { orderId: ids.revertOrder }, body: {} });
+    await call(revert.POST, { token, params: { orderId: ids.revertOrder } });
+    assert.equal(await stock(), before);
+  });
+
+  it("reopens a cancelled order and its bill counts again", async () => {
+    const c = await call(cancel.POST, { token, params: { orderId: ids.revertOrder } });
+    assert.equal(c.code, "00");
+    const r = await call(reopen.POST, { token, params: { orderId: ids.revertOrder } });
+    assert.deepEqual([r.code, r.data], ["00", { orderId: ids.revertOrder, status: "dipesan" }]);
+    const d = await call(order.GET, { token, params: { orderId: ids.revertOrder } });
+    assert.deepEqual([d.data.status, d.data.cancelledAt, d.data.cancelledBy], ["dipesan", null, null]);
+    const rec = await call(receivables.GET, { token, query: { limit: 100 } });
+    assert.ok(rec.data.items.some((x: { orderId: string }) => x.orderId === ids.revertOrder));
+    const pay = await call(payPart.POST, { token, params: { orderId: ids.revertOrder }, body: { amountRp: 1000 } });
+    assert.equal(pay.code, "00", "the bill is payable again");
+
+    assert.equal((await call(reopen.POST, { token, params: { orderId: ids.revertOrder } })).code, "22");
+    assert.equal((await call(reopen.POST, { token, params: { orderId: ids.bonOrder } })).code, "20");
   });
 });
 

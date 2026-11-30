@@ -1,6 +1,6 @@
 # BYN Stock — Database Table Design (DRAFT v3)
 
-Status: **draft v3.1 (2026-11-27: products have no size / units per dus), synced with** [`API_CONTRACT.md`](./API_CONTRACT.md) v1.3 (team contract v1.2 + Full-Stack additions).
+Status: **draft v3.2 (2026-12-01: archived flags, delivery reversal), synced with** [`API_CONTRACT.md`](./API_CONTRACT.md) v1.4 (team contract v1.2 + Full-Stack additions).
 Postgres on Supabase, defined in Drizzle (`lib/db/schema.ts`), migrations by `drizzle-kit` in `drizzle/`.
 
 ---
@@ -92,10 +92,13 @@ Login (3.1): `username` → `auth.users.email` via this table → Supabase `sign
 | `category_id` | uuid | no | | FK → `categories` RESTRICT |
 | `price_per_dus_rp` | integer | no | | `CHECK (> 0)` |
 | `min_stock_dus` | integer | no | `0` | `CHECK (>= 0)` |
+| `archived` | boolean | no | `false` | [v1.4] hidden from active lists and order pickers |
 | `created_at` / `updated_at` | timestamptz | no | `now()` | |
 | + attribution | | | | |
 
 Indexes: `UNIQUE (lower(btrim(name)))` → code 21; `(category_id)`. The size is written in the name ("Teh Gelas Melati 180 ml"), as in team contract v1.2.
+
+[v1.4] A product can be deleted only if no `order_items` row references it; its movements are deleted with it (the one exception to the append-only ledger, allowed because nothing else depends on them). Otherwise it is archived.
 
 ### 4.4 `stock_movements` (append-only ledger)
 
@@ -111,7 +114,8 @@ Indexes: `UNIQUE (lower(btrim(name)))` → code 21; `(category_id)`. The size is
 | `created_at` | timestamptz | no | `now()` | |
 
 Checks:
-- `initial`, `in` → `qty_dus > 0`; `out`, `delivery` → `qty_dus < 0`; `adjust` → `qty_dus <> 0`
+- `initial`, `in` → `qty_dus > 0`; `out` → `qty_dus < 0`; `adjust` → `qty_dus <> 0`
+- `delivery` → `qty_dus < 0`, or `qty_dus > 0` with a `note` [v1.4]: the reversal written when a delivery is undone (`Pengiriman dibatalkan`)
 - `(type = 'delivery') = (order_id IS NOT NULL)`
 
 Indexes: `(product_id, created_at DESC)`, `(order_id)`, `(type, created_at)`.
@@ -127,6 +131,7 @@ Stock never goes below 0: `out` / `delivery` / `adjust` lock the product row (`F
 | `area` | text | no | `''` | |
 | `phone` | text | yes | | `CHECK (phone ~ '^[0-9]{8,15}$')` |
 | `notes` | text | yes | | |
+| `archived` | boolean | no | `false` | [v1.4] hidden from active lists and the order store picker; deletable only with no orders and no payments |
 | `created_at` / `updated_at` | timestamptz | no | `now()` | |
 | + attribution | | | | |
 
