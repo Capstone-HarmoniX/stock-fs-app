@@ -16,6 +16,7 @@ export const CODES = {
   CANCELLED: "22",
   NO_CHANGE: "23",
   OVERPAY: "24",
+  HAS_HISTORY: "25",
   INTERNAL: "99",
 } as const;
 
@@ -37,6 +38,7 @@ const HTTP_FOR: Record<ResponseCode, number> = {
   "22": 409,
   "23": 400,
   "24": 400,
+  "25": 409,
   "99": 500,
 };
 

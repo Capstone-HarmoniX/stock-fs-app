@@ -4,9 +4,9 @@ import { getDb, schema, withUser, type Executor, type Tx } from "@/lib/db";
 import { ApiError, CODES, notFound, type Page } from "../http";
 import type { Ctx } from "../route";
 import { daysBetween, jakartaIso } from "../time";
-import { ci, likeTerm, num, rethrowDuplicate, today } from "./common";
+import { ci, hasHistory, likeTerm, num, rethrowDuplicate, rethrowHasHistory, today } from "./common";
 
-const { stores, paymentBalances, orders } = schema;
+const { stores, paymentBalances, orders, payments } = schema;
 
 const DUPLICATES = { stores_name_key: "Toko dengan nama ini sudah ada." };
 
@@ -42,6 +42,7 @@ function storeQuery(db: Executor) {
       area: stores.area,
       phone: stores.phone,
       notes: stores.notes,
+      archived: stores.archived,
       createdAt: stores.createdAt,
       outstandingRp: sql<number>`coalesce(${openBons.outstandingRp}, 0)`.mapWith(Number),
       openBonCount: sql<number>`coalesce(${openBons.openBonCount}, 0)`.mapWith(Number),
@@ -64,12 +65,15 @@ function storeDto(s: StoreRow, ctx: Ctx) {
     outstandingRp: s.outstandingRp,
     openBonCount: s.openBonCount,
     oldestBonDays: s.oldestOrderDate ? daysBetween(s.oldestOrderDate, today(ctx)) : 0,
+    archived: s.archived,
   };
 }
 
 export interface StoreFilter {
   search?: string;
   hasBon?: boolean;
+  /** [v1.4] false = active only, true = archived only, undefined = all. */
+  archived?: boolean;
 }
 
 export async function listStores(ctx: Ctx, f: StoreFilter, page: Page) {
@@ -81,6 +85,7 @@ export async function listStores(ctx: Ctx, f: StoreFilter, page: Page) {
   }
   if (f.hasBon === true) conds.push(sql`coalesce(${openBons.outstandingRp}, 0) > 0`);
   if (f.hasBon === false) conds.push(sql`coalesce(${openBons.outstandingRp}, 0) = 0`);
+  if (f.archived !== undefined) conds.push(eq(stores.archived, f.archived));
   const where = conds.length ? and(...conds) : undefined;
   const [rows, [{ total }]] = await Promise.all([
     storeQuery(db).where(where).orderBy(asc(sql`lower(${stores.name})`)).limit(page.limit).offset(page.offset),
@@ -117,12 +122,13 @@ export async function createStore(ctx: Ctx, input: StoreInput) {
   }
 }
 
-export async function updateStore(ctx: Ctx, id: string, patch: Partial<StoreInput>) {
+export async function updateStore(ctx: Ctx, id: string, patch: Partial<StoreInput> & { archived?: boolean }) {
   const set: Partial<typeof stores.$inferInsert> = {};
   if (patch.name !== undefined) set.name = patch.name;
   if (patch.area !== undefined) set.area = patch.area;
   if (patch.phone !== undefined) set.phone = normalizePhone(patch.phone);
   if (patch.notes !== undefined) set.notes = patch.notes || null;
+  if (patch.archived !== undefined) set.archived = patch.archived;
   try {
     await withUser(ctx.userId, async (tx) => {
       const [exists] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, id));
@@ -133,6 +139,25 @@ export async function updateStore(ctx: Ctx, id: string, patch: Partial<StoreInpu
     rethrowDuplicate(err, DUPLICATES);
   }
   return getStore(ctx, id);
+}
+
+const STORE_HAS_HISTORY = "Toko punya riwayat pesanan. Arsipkan saja agar riwayat tetap utuh.";
+
+/** T7 [v1.4]: permanent delete, only for a store with no orders and no payments. */
+export async function deleteStore(ctx: Ctx, id: string) {
+  try {
+    return await withUser(ctx.userId, async (tx) => {
+      const [exists] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, id)).for("update");
+      if (!exists) throw notFound("Toko");
+      const [order] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.storeId, id)).limit(1);
+      const [payment] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.storeId, id)).limit(1);
+      if (order || payment) throw hasHistory(STORE_HAS_HISTORY);
+      await tx.delete(stores).where(eq(stores.id, id));
+      return { storeId: id };
+    });
+  } catch (err) {
+    rethrowHasHistory(err, STORE_HAS_HISTORY);
+  }
 }
 
 /** Store for an order's `customerName`: matched case-insensitively, created if new. */

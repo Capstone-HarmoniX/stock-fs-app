@@ -3,9 +3,9 @@ import { getDb, schema, withUser, type Executor, type Tx } from "@/lib/db";
 import { ApiError, CODES, notFound, type Page } from "../http";
 import type { Ctx } from "../route";
 import { jakartaIso } from "../time";
-import { ci, likeTerm, num, rethrowDuplicate, userRefs } from "./common";
+import { ci, hasHistory, likeTerm, num, rethrowDuplicate, rethrowHasHistory, userRefs } from "./common";
 
-const { categories, products, productStock, stockMovements, orders, stores } = schema;
+const { categories, products, productStock, stockMovements, orders, orderItems, stores } = schema;
 
 const DUPLICATES = {
   products_name_key: "Produk dengan nama ini sudah ada.",
@@ -76,6 +76,7 @@ const productColumns = {
   category: categories.name,
   pricePerDusRp: products.pricePerDusRp,
   minStockDus: products.minStockDus,
+  archived: products.archived,
   stockDus,
   reservedDus,
   createdAt: products.createdAt,
@@ -91,6 +92,7 @@ type ProductRow = {
   category: string;
   pricePerDusRp: number;
   minStockDus: number;
+  archived: boolean;
   stockDus: number;
   reservedDus: number;
 };
@@ -119,6 +121,7 @@ export function productDto(p: ProductRow) {
     reservedDus: p.reservedDus,
     availableDus: p.stockDus - p.reservedDus,
     stockStatus: stockStatus(p.stockDus, p.minStockDus),
+    archived: p.archived,
   };
 }
 
@@ -135,6 +138,8 @@ export interface ProductFilter {
   categoryId?: string;
   search?: string;
   lowStock?: boolean;
+  /** [v1.4] false = active only, true = archived only, undefined = all. */
+  archived?: boolean;
 }
 
 function productWhere(f: ProductFilter): SQL | undefined {
@@ -147,6 +152,7 @@ function productWhere(f: ProductFilter): SQL | undefined {
   }
   if (f.lowStock === true) conds.push(sql`coalesce(${productStock.stockDus}, 0) < ${products.minStockDus}`);
   if (f.lowStock === false) conds.push(sql`coalesce(${productStock.stockDus}, 0) >= ${products.minStockDus}`);
+  if (f.archived !== undefined) conds.push(eq(products.archived, f.archived));
   return conds.length ? and(...conds) : undefined;
 }
 
@@ -229,7 +235,7 @@ export async function createProduct(ctx: Ctx, input: ProductInput, initialStockD
   }
 }
 
-export async function updateProduct(ctx: Ctx, id: string, patch: Partial<ProductInput>) {
+export async function updateProduct(ctx: Ctx, id: string, patch: Partial<ProductInput> & { archived?: boolean }) {
   try {
     await withUser(ctx.userId, async (tx) => {
       const [exists] = await tx.select({ id: products.id }).from(products).where(eq(products.id, id)).for("update");
@@ -238,6 +244,7 @@ export async function updateProduct(ctx: Ctx, id: string, patch: Partial<Product
       if (patch.name !== undefined) set.name = patch.name;
       if (patch.pricePerDusRp !== undefined) set.pricePerDusRp = patch.pricePerDusRp;
       if (patch.minStockDus !== undefined) set.minStockDus = patch.minStockDus;
+      if (patch.archived !== undefined) set.archived = patch.archived;
       if (patch.category !== undefined) set.categoryId = await findOrCreateCategory(tx, patch.category);
       if (Object.keys(set).length) await tx.update(products).set(set).where(eq(products.id, id));
     });
@@ -245,6 +252,25 @@ export async function updateProduct(ctx: Ctx, id: string, patch: Partial<Product
     rethrowDuplicate(err, DUPLICATES);
   }
   return getProduct(id);
+}
+
+const PRODUCT_HAS_ORDERS = "Produk sudah pernah masuk pesanan. Arsipkan saja agar riwayat tetap utuh.";
+
+/** P5 [v1.4]: permanent delete, only for a product that was never in an order.
+    Its stock movements (initial / in / out / adjust) go with it. */
+export async function deleteProduct(ctx: Ctx, id: string) {
+  try {
+    return await withUser(ctx.userId, async (tx) => {
+      await lockProduct(tx, id);
+      const [used] = await tx.select({ orderId: orderItems.orderId }).from(orderItems).where(eq(orderItems.productId, id)).limit(1);
+      if (used) throw hasHistory(PRODUCT_HAS_ORDERS);
+      await tx.delete(stockMovements).where(eq(stockMovements.productId, id));
+      await tx.delete(products).where(eq(products.id, id));
+      return { productId: id };
+    });
+  } catch (err) {
+    rethrowHasHistory(err, PRODUCT_HAS_ORDERS);
+  }
 }
 
 /* ================================================================= stock */

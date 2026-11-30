@@ -114,9 +114,11 @@ export class Fields {
     return parts as T[];
   }
 
-  bool(name: string): boolean | undefined {
+  bool(name: string, opt: Opt & { required: true }): boolean;
+  bool(name: string, opt?: Opt): boolean | undefined;
+  bool(name: string, opt: Opt = {}): boolean | undefined {
     const v = this.raw(name);
-    if (v === undefined) return undefined;
+    if (v === undefined) return this.missing(name, opt);
     if (v === true || v === "true" || v === "1") return true;
     if (v === false || v === "false" || v === "0") return false;
     throw badFormat(name);
