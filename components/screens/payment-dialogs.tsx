@@ -12,15 +12,17 @@ import { toast } from "@/components/base/toast/toast";
 import { orderDus, orderTotal } from "@/lib/domain";
 import { formatDus, formatRupiah } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
-import type { Order, PaymentMethod } from "@/lib/types";
+import type { Order, PaymentMethod, Result } from "@/lib/types";
 
 export function DeliverDialog({ order, isOpen, onOpenChange }: { order: Order | null; isOpen: boolean; onOpenChange: (o: boolean) => void }) {
   const { deliverOrder } = useStore();
   const { store } = useLookups();
   const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
   const change = (open: boolean) => {
+    if (pending) return;
     if (!open) { setMethod(null); setError(null); }
     onOpenChange(open);
   };
@@ -28,13 +30,21 @@ export function DeliverDialog({ order, isOpen, onOpenChange }: { order: Order | 
   if (!order) return null;
   const total = orderTotal(order);
 
-  const confirm = () => {
-    const r = deliverOrder(order.id, method ?? undefined);
-    if (!r.ok) return setError(r.error);
-    toast.success("Pesanan terkirim", {
-      description: `${store(order.storeId)?.name} · stok berkurang ${formatDus(orderDus(order))} · ${method === "bon" ? "dicatat sebagai bon" : "lunas"}`,
-    });
-    change(false);
+  const confirm = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const r = await deliverOrder(order.id, method ?? undefined);
+      if (!r.ok) { setError(r.error); return; }
+      toast.success("Pesanan terkirim", {
+        description: `${store(order.storeId)?.name} · stok berkurang ${formatDus(orderDus(order))} · ${method === "bon" ? "dicatat sebagai bon" : "lunas"}`,
+      });
+      setMethod(null);
+      setError(null);
+      onOpenChange(false);
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
@@ -68,8 +78,8 @@ export function DeliverDialog({ order, isOpen, onOpenChange }: { order: Order | 
         </div>
       </ModalBody>
       <ModalFooter>
-        <Button variant="secondary" onClick={() => change(false)}>Batal</Button>
-        <Button onClick={confirm}>Tandai terkirim</Button>
+        <Button variant="secondary" onClick={() => change(false)} disabled={pending}>Batal</Button>
+        <Button onClick={confirm} disabled={pending}>{pending ? "Menyimpan…" : "Tandai terkirim"}</Button>
       </ModalFooter>
     </Modal>
   );
@@ -88,7 +98,7 @@ export function PayDrawer({
   title: string;
   description?: string;
   remaining: number;
-  onPay: (amount: number) => ReturnType<ReturnType<typeof useStore>["recordPayment"]>;
+  onPay: (amount: number) => Result<unknown> | Promise<Result<unknown>>;
 }) {
   const [amount, setAmount] = useState<number>(NaN);
 
@@ -99,8 +109,8 @@ export function PayDrawer({
       title={title}
       description={description}
       submitLabel="Catat pembayaran"
-      onSubmit={() => {
-        const r = onPay(amount);
+      onSubmit={async () => {
+        const r = await onPay(amount);
         if (r.ok) {
           const left = remaining - amount;
           toast.success(left === 0 ? "Bon lunas" : "Pembayaran dicatat", {
