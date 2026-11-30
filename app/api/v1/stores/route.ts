@@ -6,7 +6,8 @@ import { Fields } from "@/lib/server/validate";
 /** T1 [v1.3] */
 export const GET = authed(async ({ req, ctx }) => {
   const q = Fields.query(req);
-  return ok(await listStores(ctx, { search: q.str("search", { max: 100 }), hasBon: q.bool("hasBon") }, q.page()));
+  const filter = { search: q.str("search", { max: 100 }), hasBon: q.bool("hasBon"), archived: q.bool("archived") };
+  return ok(await listStores(ctx, filter, q.page()));
 });
 
 /** T3 [v1.3] */

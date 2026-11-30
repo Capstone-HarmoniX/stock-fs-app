@@ -20,6 +20,17 @@ export function rethrowDuplicate(err: unknown, messages: Record<string, string>)
   throw err;
 }
 
+/** Delete blocked by history (code 25). A foreign-key violation means a row
+    referencing it appeared after the check ran, which is the same answer. */
+export function hasHistory(message: string) {
+  return new ApiError(CODES.HAS_HISTORY, message);
+}
+
+export function rethrowHasHistory(err: unknown, message: string): never {
+  if (pgError(err).code === "23503") throw hasHistory(message);
+  throw err;
+}
+
 /** `%term%` for ILIKE with the user's own % and _ escaped. */
 export function likeTerm(term: string): string {
   return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;

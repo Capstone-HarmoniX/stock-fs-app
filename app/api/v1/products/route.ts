@@ -11,6 +11,7 @@ export const GET = authed(async ({ req }) => {
     categoryId: q.id("categoryId", { label: "Kategori" }),
     search: q.str("search", { max: 100 }),
     lowStock: q.bool("lowStock"),
+    archived: q.bool("archived"),
   };
   return ok(await listProducts(filter, q.page()));
 });
