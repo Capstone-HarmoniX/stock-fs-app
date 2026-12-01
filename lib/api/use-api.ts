@@ -22,26 +22,37 @@ export function useApi<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: un
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
 
   useEffect(() => {
+    fetcherRef.current = fetcher;
+  });
+
+  useEffect(() => {
     const controller = new AbortController();
+    let active = true;
+    // Reset to loading when the deps change; intentional, so a new fetch shows a spinner.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
+    setError(null);
     fetcherRef.current(controller.signal)
       .then((result) => {
-        if (controller.signal.aborted) return;
+        if (!active) return;
         setData(result);
         setError(null);
         setLoading(false);
       })
       .catch((err) => {
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+        if (!active) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof ApiError ? err.message : "Gagal memuat data. Coba lagi.");
         setLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      active = false;
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deps are the caller's dependency list plus the refresh tick
   }, [tick, ...deps]);
 

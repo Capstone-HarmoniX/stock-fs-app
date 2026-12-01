@@ -35,7 +35,7 @@ export function SessionGuard({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
 
     function goToLogin() {
       const path = window.location.pathname + window.location.search;
@@ -43,26 +43,26 @@ export function SessionGuard({ children }: { children: ReactNode }) {
       router.replace(`/login${next}`);
     }
 
-    me(controller.signal)
+    // Don't pass an abort signal: in Strict Mode the first run is torn down
+    // immediately, and aborting the only in-flight check leaves the guard
+    // stuck on its loading skeleton. Instead, ignore the result if unmounted.
+    me()
       .then((u) => {
+        if (!active) return;
         setUser(u);
         setChecked(true);
       })
-      .catch((err) => {
-        // Ignore aborts from Strict Mode remount / navigation cleanup.
-        if (controller.signal.aborted) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        // A real auth failure (18 already cleared the session) → login.
+      .catch(() => {
+        if (!active) return;
         goToLogin();
       });
 
-    // A failed refresh elsewhere clears the session; react by returning to login.
     const unsubscribe = onSessionChange((session) => {
       if (!session) goToLogin();
     });
 
     return () => {
-      controller.abort();
+      active = false;
       unsubscribe();
     };
   }, [router]);
