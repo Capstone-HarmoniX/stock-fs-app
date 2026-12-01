@@ -9,6 +9,7 @@ import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/mo
 import { NumberField } from "@/components/base/number-field/number-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { toast } from "@/components/base/toast/toast";
+import { ApiError, toResult } from "@/lib/api/client";
 import { orderDus, orderTotal } from "@/lib/domain";
 import { formatDus, formatRupiah } from "@/lib/format";
 import { useLookups, useStore } from "@/lib/store";
@@ -92,13 +93,16 @@ export function PayDrawer({
   description,
   remaining,
   onPay,
+  onPaid,
 }: {
   isOpen: boolean;
   onOpenChange: (o: boolean) => void;
   title: string;
   description?: string;
   remaining: number;
-  onPay: (amount: number) => Result<unknown> | Promise<Result<unknown>>;
+  onPay: (amount: number) => Result<unknown> | Promise<unknown>;
+  /** Called after a successful payment, e.g. to refetch. */
+  onPaid?: () => void;
 }) {
   const [amount, setAmount] = useState<number>(NaN);
 
@@ -109,16 +113,21 @@ export function PayDrawer({
       title={title}
       description={description}
       submitLabel="Catat pembayaran"
-      onSubmit={async () => {
-        const r = await onPay(amount);
-        if (r.ok) {
+      onSubmit={() =>
+        toResult(async () => {
+          const raw = await onPay(amount);
+          // A demo onPay returns a Result; surface its error instead of succeeding.
+          const asResult = raw as Result<unknown> | undefined;
+          if (asResult && typeof asResult === "object" && "ok" in asResult && asResult.ok === false) {
+            throw new ApiError("12", asResult.error, 0);
+          }
           const left = remaining - amount;
           toast.success(left === 0 ? "Bon lunas" : "Pembayaran dicatat", {
             description: left === 0 ? formatRupiah(amount) : `${formatRupiah(amount)} diterima · sisa ${formatRupiah(left)}`,
           });
-        }
-        return r;
-      }}
+          onPaid?.();
+        })
+      }
     >
       <div className="flex items-center justify-between rounded-xl bg-background-secondary-default px-3 py-2.5">
         <span className="text-body-regular text-text-secondary">Sisa bon</span>
