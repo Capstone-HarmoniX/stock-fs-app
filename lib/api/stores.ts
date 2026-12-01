@@ -71,3 +71,21 @@ export function deleteStore(id: string) {
 export function payStore(id: string, amountRp: number) {
   return api.post<{ storeId: string; outstandingRp: number }>(`/stores/${id}/payments`, { amountRp });
 }
+
+/** B3: one row per store with unpaid bon (bon screen). */
+export interface ReceivableRow {
+  storeId: string;
+  customerName: string;
+  area: string;
+  outstandingRp: number;
+  openBonCount: number;
+  oldestBonDays: number;
+}
+
+export function receivablesByStore(search: string | undefined, signal?: AbortSignal) {
+  return api.get<{ totalBonRp: number; items: ReceivableRow[]; page: number; limit: number; total: number }>(
+    "/receivables/by-store",
+    { search, limit: 100 },
+    signal,
+  );
+}
