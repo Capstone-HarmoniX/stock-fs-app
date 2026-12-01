@@ -332,3 +332,118 @@ export async function cancelOrder(ctx: Ctx, orderId: string) {
     return { orderId, status: "dibatalkan" as const };
   });
 }
+
+/* ------------------------------------------------------ edits [v1.4] */
+
+export interface OrderPatch {
+  /** null clears the date. */
+  scheduledDeliveryDate?: string | null;
+  items?: { productId: string; qtyDus: number }[];
+}
+
+/** O4: edit a pending order. Lines already on the order keep their agreed
+    price; new lines use the product's current price. The bill follows the new
+    total: a cash order stays paid in full, a bon can't drop below what's paid. */
+export async function updateOrder(ctx: Ctx, orderId: string, patch: OrderPatch) {
+  await withUser(ctx.userId, async (tx) => {
+    const order = await lockOrder(tx, orderId);
+    assertOpen(order.status);
+
+    const set: Partial<typeof orders.$inferInsert> = {};
+    if (patch.scheduledDeliveryDate !== undefined) {
+      if (patch.scheduledDeliveryDate !== null && patch.scheduledDeliveryDate < order.orderDate) throw badFormat("scheduledDeliveryDate");
+      set.scheduledDeliveryDate = patch.scheduledDeliveryDate;
+    }
+
+    if (patch.items) {
+      const ids = patch.items.map((i) => i.productId);
+      const found = await tx.select({ id: products.id, name: products.name, price: products.pricePerDusRp }).from(products).where(inArray(products.id, ids));
+      const byId = new Map(found.map((p) => [p.id, p]));
+      const current = await tx.select({ productId: orderItems.productId, price: orderItems.pricePerDusRp }).from(orderItems).where(eq(orderItems.orderId, orderId));
+      const agreed = new Map(current.map((i) => [i.productId, i.price]));
+      const seen = new Set<string>();
+      const lines = patch.items.map((i) => {
+        const p = byId.get(i.productId);
+        if (!p) throw notFound("Produk");
+        if (seen.has(i.productId)) throw new ApiError(CODES.FORMAT, `${p.name} dimasukkan dua kali.`);
+        seen.add(i.productId);
+        return { orderId, productId: i.productId, qtyDus: i.qtyDus, pricePerDusRp: agreed.get(i.productId) ?? p.price };
+      });
+      const total = lines.reduce((s, l) => s + l.qtyDus * l.pricePerDusRp, 0);
+
+      const [pay] = await tx
+        .select({ id: payments.id, method: payments.method })
+        .from(payments)
+        .where(eq(payments.orderId, orderId))
+        .for("update");
+      const entries = await tx.select({ id: paymentEntries.id, amountRp: paymentEntries.amountRp }).from(paymentEntries).where(eq(paymentEntries.paymentId, pay.id));
+      const paid = entries.reduce((s, e) => s + e.amountRp, 0);
+
+      if (pay.method === "cash" && entries.length === 1) {
+        // Cash is paid in full when ordered, so the paid amount moves with the total.
+        await tx.update(paymentEntries).set({ amountRp: total }).where(eq(paymentEntries.id, entries[0].id));
+      } else if (paid > total) {
+        throw new ApiError(CODES.OVERPAY, `Total baru lebih kecil dari yang sudah dibayar (Rp${paid.toLocaleString("id-ID")}).`);
+      }
+      await tx.update(payments).set({ amountRp: total }).where(eq(payments.id, pay.id));
+      await tx.delete(orderItems).where(eq(orderItems.orderId, orderId));
+      await tx.insert(orderItems).values(lines);
+      // Bump updated_at even when only the items changed.
+      set.updatedAt = ctx.now;
+    }
+
+    if (Object.keys(set).length) await tx.update(orders).set(set).where(eq(orders.id, orderId));
+  });
+  return getOrder(orderId);
+}
+
+/** O5: undo a delivery. Stock comes back as positive `delivery` movements with a
+    note, so the history shows both the delivery and its reversal. The bill was
+    created with the order (3.7), not by the delivery, so it is left as is. */
+export async function revertDelivery(ctx: Ctx, orderId: string) {
+  return withUser(ctx.userId, async (tx) => {
+    const order = await lockOrder(tx, orderId);
+    if (order.status === "dipesan") throw new ApiError(CODES.ALREADY_DELIVERED, "Pesanan belum dikirim, tidak ada pengiriman untuk diurungkan.");
+    if (order.status === "dibatalkan") throw new ApiError(CODES.CANCELLED, "Pesanan sudah dibatalkan.");
+
+    // Net per product, so deliver → revert → deliver → revert stays balanced.
+    const net = await tx
+      .select({ productId: stockMovements.productId, qty: sql<number>`sum(${stockMovements.qtyDus})`.mapWith(Number) })
+      .from(stockMovements)
+      .where(and(eq(stockMovements.orderId, orderId), eq(stockMovements.type, "delivery")))
+      .groupBy(stockMovements.productId)
+      .orderBy(asc(stockMovements.productId));
+    const toReturn = net.filter((n) => n.qty < 0);
+    if (toReturn.length) {
+      // Same lock order as deliverOrder, so the two can't deadlock.
+      await tx.select({ id: products.id }).from(products).where(inArray(products.id, toReturn.map((n) => n.productId))).orderBy(asc(products.id)).for("update");
+      await tx.insert(stockMovements).values(
+        toReturn.map((n) => ({ productId: n.productId, type: "delivery" as const, qtyDus: -n.qty, orderId, note: "Pengiriman dibatalkan", createdBy: ctx.userId, createdAt: ctx.now })),
+      );
+    }
+    await tx.update(orders).set({ status: "dipesan", deliveredDate: null, deliveredAt: null, deliveredBy: null }).where(eq(orders.id, orderId));
+
+    const stock = toReturn.length
+      ? await tx
+          .select({ productId: stockMovements.productId, stockDus: sql<number>`sum(${stockMovements.qtyDus})`.mapWith(Number) })
+          .from(stockMovements)
+          .where(inArray(stockMovements.productId, toReturn.map((n) => n.productId)))
+          .groupBy(stockMovements.productId)
+          .orderBy(asc(stockMovements.productId))
+      : [];
+    return { orderId, status: "dipesan" as const, stockAfter: stock };
+  });
+}
+
+/** O6: reopen a cancelled order. No stock change; the bill voided by the
+    cancel becomes payable again. */
+export async function reopenOrder(ctx: Ctx, orderId: string) {
+  return withUser(ctx.userId, async (tx) => {
+    const order = await lockOrder(tx, orderId);
+    if (order.status === "dikirim") throw new ApiError(CODES.ALREADY_DELIVERED, "Pesanan sudah dikirim.");
+    if (order.status === "dipesan") throw new ApiError(CODES.CANCELLED, "Pesanan belum dibatalkan, tidak ada yang dibuka kembali.");
+    await tx.update(orders).set({ status: "dipesan", cancelledAt: null, cancelledBy: null }).where(eq(orders.id, orderId));
+    await tx.update(payments).set({ voidedAt: null }).where(eq(payments.orderId, orderId));
+    return { orderId, status: "dipesan" as const };
+  });
+}

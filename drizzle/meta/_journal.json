@@ -15,6 +15,13 @@
       "when": 1795720542627,
       "tag": "0001_triggers_views_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796077747203,
+      "tag": "0002_archive_and_order_reversal",
+      "breakpoints": true
     }
   ]
 }
