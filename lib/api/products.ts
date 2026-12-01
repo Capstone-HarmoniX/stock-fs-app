@@ -18,6 +18,7 @@ export interface ApiProduct {
   pricePerDusRp: number;
   lowStock: boolean;
   stockStatus: StockStatus;
+  archived: boolean;
 }
 
 export interface ApiProductDetail extends ApiProduct {
@@ -35,6 +36,8 @@ interface ListResponse {
 export interface ProductListParams {
   search?: string;
   lowStock?: boolean;
+  /** Omit for all, `false` for active only, `true` for archived only. */
+  archived?: boolean;
   page?: number;
   limit?: number;
 }
@@ -45,6 +48,28 @@ export function listProducts(params: ProductListParams = {}, signal?: AbortSigna
 
 export function getProduct(id: string, signal?: AbortSignal): Promise<ApiProductDetail> {
   return api.get<ApiProductDetail>(`/products/${id}`, undefined, signal);
+}
+
+/** A stock movement row from GET /stock/movements (docs/INTEGRATION.md §6.5). */
+export interface ApiMovement {
+  movementId: string;
+  productId: string;
+  source: "initial" | "in" | "out" | "delivery" | "adjust";
+  type: "in" | "out";
+  qtyDus: number;
+  referenceId: string | null;
+  productName: string;
+  customerName: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export function listMovements(productId: string, signal?: AbortSignal) {
+  return api.get<{ items: ApiMovement[]; page: number; limit: number; total: number }>(
+    "/stock/movements",
+    { productId, limit: 50 },
+    signal,
+  );
 }
 
 export interface ProductCreate {
@@ -63,6 +88,14 @@ export type ProductUpdate = Partial<Pick<ProductCreate, "name" | "category" | "p
 
 export function updateProduct(id: string, body: ProductUpdate) {
   return api.patch<ApiProductDetail>(`/products/${id}`, body);
+}
+
+export function setProductArchived(id: string, archived: boolean) {
+  return api.patch<ApiProductDetail>(`/products/${id}`, { archived });
+}
+
+export function deleteProduct(id: string) {
+  return api.del<{ productId: string }>(`/products/${id}`);
 }
 
 export function stockIn(productId: string, qtyDus: number, note?: string) {
