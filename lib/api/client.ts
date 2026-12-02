@@ -14,8 +14,10 @@
  *  - a `toResult` adapter so FormDrawer / PayDrawer keep their `Result` shape
  */
 
-import type { Result } from "@/lib/types";
 import { clearSession, getSession, sessionFromAuth, saveSession, type ApiUser } from "./session";
+
+/** A domain result, used by the drawers: ok with a value, or an error message. */
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 const BASE = "/api/v1";
 /** Refresh proactively when the token has this long or less to live. */

@@ -7,10 +7,9 @@ import { Button } from "@/components/base/buttons/button";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
 import { NumberField } from "@/components/base/number-field/number-field";
 import { toast } from "@/components/base/toast/toast";
-import { ApiError, toResult } from "@/lib/api/client";
+import { ApiError, toResult, type Result } from "@/lib/api/client";
 import { deliverOrder } from "@/lib/api/orders";
 import { formatDus, formatRupiah } from "@/lib/format";
-import type { Result } from "@/lib/types";
 
 export function DeliverDialog({
   orderId,

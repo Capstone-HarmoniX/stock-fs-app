@@ -30,7 +30,6 @@ import { Counter } from "@/components/base/badges/counter";
 import { Button } from "@/components/base/buttons/button";
 import { getBadges } from "@/lib/api/dashboard";
 import { useApi } from "@/lib/api/use-api";
-import { StoreProvider } from "@/lib/store";
 import { cx } from "@/utils/cx";
 
 type Icon = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
@@ -72,9 +71,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <RouterProvider navigate={router.push}>
       <Suspense fallback={<div className="px-4 lg:px-8"><div className="mx-auto max-w-5xl"><PageSkeleton /></div></div>}>
-        <StoreProvider>
-          <ShellFrame>{children}</ShellFrame>
-        </StoreProvider>
+        <ShellFrame>{children}</ShellFrame>
       </Suspense>
     </RouterProvider>
   );

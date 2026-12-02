@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { RiErrorWarningLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from "@/components/base/drawer/drawer";
-import type { Result } from "@/lib/types";
+import type { Result } from "@/lib/api/client";
 import { useIsDesktop } from "@/lib/use-media";
 
 export function FormDrawer({
