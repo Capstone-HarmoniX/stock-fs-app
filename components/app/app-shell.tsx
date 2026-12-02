@@ -28,8 +28,9 @@ import { ThemeSwitch } from "@/components/app/theme-switch";
 import { PageSkeleton } from "@/components/app/ui";
 import { Counter } from "@/components/base/badges/counter";
 import { Button } from "@/components/base/buttons/button";
-import { lowStockProducts } from "@/lib/domain";
-import { StoreProvider, useLookups, useStore } from "@/lib/store";
+import { getBadges } from "@/lib/api/dashboard";
+import { useApi } from "@/lib/api/use-api";
+import { StoreProvider } from "@/lib/store";
 import { cx } from "@/utils/cx";
 
 type Icon = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
@@ -60,8 +61,10 @@ function isActive(pathname: string, href: string) {
 
 interface ShellValue {
   openNewOrder: (storeId?: string) => void;
+  /** Bump to refetch data (badges, etc.) after a mutation. */
+  notifyChanged: () => void;
 }
-const ShellContext = createContext<ShellValue>({ openNewOrder: () => {} });
+const ShellContext = createContext<ShellValue>({ openNewOrder: () => {}, notifyChanged: () => {} });
 export const useShell = () => useContext(ShellContext);
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -77,23 +80,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function useBadges() {
-  const { state } = useStore();
-  const { outstanding } = useLookups();
-  return useMemo<Record<string, number>>(() => ({
-    "/stok": lowStockProducts(state).length,
-    "/bon": outstanding.size,
-    "/pengiriman": state.orders.filter((o) => o.status === "confirmed").length,
-  }), [state, outstanding]);
-}
-
 function ShellFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { ready } = useStore();
   const { logout } = useSession();
-  const badges = useBadges();
+  const { data: badgeData, refresh: refreshBadges } = useApi((signal) => getBadges(signal), []);
+  const badges = useMemo<Record<string, number>>(() => ({
+    "/stok": badgeData?.lowStockCount ?? 0,
+    "/bon": badgeData?.bonStoreCount ?? 0,
+    "/pengiriman": badgeData?.pendingDeliveries ?? 0,
+  }), [badgeData]);
   const [newOrder, setNewOrder] = useState<{ open: boolean; storeId?: string }>({ open: false });
-  const shell = useMemo<ShellValue>(() => ({ openNewOrder: (storeId) => setNewOrder({ open: true, storeId }) }), []);
+  const shell = useMemo<ShellValue>(() => ({
+    openNewOrder: (storeId) => setNewOrder({ open: true, storeId }),
+    notifyChanged: refreshBadges,
+  }), [refreshBadges]);
   const hideFab = pathname.startsWith("/asisten");
 
   return (
@@ -142,10 +142,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
         </aside>
 
         <main className="min-w-0 flex-1 px-4 pb-[calc(env(safe-area-inset-bottom)+7.5rem)] lg:px-8 lg:pb-12">
-          <div className="mx-auto w-full max-w-5xl">
-            {ready ? null : <PageSkeleton />}
-            <div hidden={!ready}>{children}</div>
-          </div>
+          <div className="mx-auto w-full max-w-5xl">{children}</div>
         </main>
       </div>
 
@@ -199,6 +196,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
         isOpen={newOrder.open}
         defaultStoreId={newOrder.storeId}
         onOpenChange={(open) => setNewOrder((s) => ({ ...s, open }))}
+        onSaved={refreshBadges}
       />
     </ShellContext.Provider>
   );

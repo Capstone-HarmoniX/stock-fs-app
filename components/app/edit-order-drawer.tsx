@@ -8,54 +8,103 @@ import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from "@/components/bas
 import { NumberField } from "@/components/base/number-field/number-field";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Spinner } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
+import { ApiError } from "@/lib/api/client";
+import { updateOrder, type ApiOrder } from "@/lib/api/orders";
+import { listProducts, type ApiProduct } from "@/lib/api/products";
+import { useApi } from "@/lib/api/use-api";
 import { formatDate, formatDus, formatRupiah, nextDeliveryDays } from "@/lib/format";
-import { useLookups, useStore } from "@/lib/store";
 import { useIsDesktop } from "@/lib/use-media";
-import type { Order } from "@/lib/types";
 
-export function EditOrderDrawer({ order, isOpen, onOpenChange }: { order: Order; isOpen: boolean; onOpenChange: (open: boolean) => void }) {
+export function EditOrderDrawer({
+  order,
+  isOpen,
+  onOpenChange,
+  onSaved,
+}: {
+  order: ApiOrder;
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved?: () => void;
+}) {
   const desktop = useIsDesktop();
   return (
     <Drawer isOpen={isOpen} onOpenChange={onOpenChange} placement={desktop ? "end" : "bottom"} size="md" className="max-h-[92dvh]">
-      {({ close }) => <EditOrderForm key={`${order.id}-${isOpen}`} order={order} onDone={close} />}
+      {({ close }) => <EditOrderForm key={`${order.orderId}-${isOpen}`} order={order} onDone={close} onSaved={onSaved} />}
     </Drawer>
   );
 }
 
-function EditOrderForm({ order, onDone }: { order: Order; onDone: () => void }) {
-  const { state, updateOrder } = useStore();
-  const { stock, reserved, store } = useLookups();
+function EditOrderForm({ order, onDone, onSaved }: { order: ApiOrder; onDone: () => void; onSaved?: () => void }) {
+  // Active products for new lines (INTEGRATION.md §9.2), while existing lines stay listed even if archived.
+  const { data: productsData } = useApi((signal) => listProducts({ archived: false }, signal), []);
+  const products = useMemo(() => productsData?.items ?? [], [productsData]);
 
-  // The current delivery date may be in the past or outside the upcoming delivery days.
-  const days = useMemo(() => [...new Set([order.deliveryDate, ...nextDeliveryDays(new Date(), 3)])].sort(), [order.deliveryDate]);
+  const initialDate = order.scheduledDeliveryDate ?? order.orderDate;
+  const days = useMemo(() => [...new Set([initialDate, ...nextDeliveryDays(new Date(), 3)])].sort(), [initialDate]);
 
-  const [day, setDay] = useState(order.deliveryDate);
+  const [day, setDay] = useState(initialDate);
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(order.items.map((i) => [i.productId, i.qtyDus])));
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
-  const lines = state.products.filter((p) => (qty[p.id] ?? 0) > 0);
-  const totalDus = lines.reduce((s, p) => s + qty[p.id], 0);
-  const totalRp = lines.reduce((s, p) => {
-    const existing = order.items.find((i) => i.productId === p.id);
-    return s + qty[p.id] * (existing?.pricePerDus ?? p.pricePerDus);
-  }, 0);
-  const shown = state.products.filter((p) => `${p.name} ${p.category}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const existingPrice = useMemo(() => new Map(order.items.map((i) => [i.productId, i.pricePerDusRp])), [order]);
 
-  function save() {
-    const r = updateOrder(order.id, {
-      deliveryDate: day,
-      items: lines.map((p) => ({ productId: p.id, qtyDus: qty[p.id] })),
-    });
-    if (!r.ok) return setError(r.error);
-    toast.success("Pesanan diperbarui", { description: `${formatDus(totalDus)} · kirim ${formatDate(day)}` });
-    onDone();
+  // Merge order lines with the product catalog: show every line already on the order
+  // plus every active product, so archived lines stay editable (§9.2).
+  const shown = useMemo(() => {
+    const byId = new Map<string, ApiProduct>();
+    for (const p of products) byId.set(p.productId, p);
+    for (const i of order.items) {
+      if (!byId.has(i.productId)) {
+        byId.set(i.productId, {
+          productId: i.productId,
+          name: i.productName,
+          category: "",
+          categoryId: "",
+          unit: "dus",
+          stockDus: 0,
+          reservedDus: 0,
+          availableDus: 0,
+          minStockDus: 0,
+          pricePerDusRp: i.pricePerDusRp,
+          lowStock: false,
+          stockStatus: "aman",
+          archived: false,
+        });
+      }
+    }
+    const q = query.trim().toLowerCase();
+    return [...byId.values()].filter((p) => !q || p.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+  }, [products, order.items, query]);
+
+  const lines = shown.filter((p) => (qty[p.productId] ?? 0) > 0);
+  const totalDus = lines.reduce((s, p) => s + qty[p.productId], 0);
+  const totalRp = lines.reduce((s, p) => s + qty[p.productId] * (existingPrice.get(p.productId) ?? p.pricePerDusRp), 0);
+
+  async function save() {
+    if (pending) return;
+    setPending(true);
+    try {
+      const updated = await updateOrder(order.orderId, {
+        scheduledDeliveryDate: day,
+        items: lines.map((p) => ({ productId: p.productId, qtyDus: qty[p.productId] })),
+      });
+      toast.success("Pesanan diperbarui", { description: `${formatDus(updated.totalDus)} · kirim ${formatDate(updated.scheduledDeliveryDate ?? day)}` });
+      onSaved?.();
+      onDone();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Gagal memperbarui pesanan.");
+    } finally {
+      setPending(false);
+    }
   }
 
   return (
     <>
-      <DrawerHeader title="Ubah pesanan" description={store(order.storeId)?.name} closeLabel="Tutup" />
+      <DrawerHeader title="Ubah pesanan" description={order.customerName} closeLabel="Tutup" />
       <DrawerBody>
         <div className="flex flex-col gap-5">
           <div className="flex flex-col gap-2">
@@ -76,37 +125,41 @@ function EditOrderForm({ order, onDone }: { order: Order; onDone: () => void }) 
 
           <div className="flex flex-col gap-2">
             <span className="text-body-medium text-text-primary">Produk</span>
-            {state.products.length > 6 ? (
+            {shown.length > 6 ? (
               <SearchField aria-label="Cari produk" placeholder="Cari produk" value={query} onChange={setQuery} clearLabel="Hapus" size="small" icon={RiSearchLine} />
             ) : null}
-            <ul className="flex flex-col divide-y divide-separator-border">
-              {shown.map((p) => {
-                const inOrder = order.items.find((i) => i.productId === p.id)?.qtyDus ?? 0;
-                // This order's own reservation stays usable while editing it.
-                const available = (stock.get(p.id) ?? 0) - (reserved.get(p.id) ?? 0) + inOrder;
-                const n = qty[p.id] ?? 0;
-                const over = n > available;
-                return (
-                  <li key={p.id} className="flex items-center gap-3 py-2.5">
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-body-medium text-text-primary">{p.name}</span>
-                      <span className={over ? "text-body-2-medium text-text-error-primary" : "text-body-2-regular text-text-secondary"}>
-                        {over ? `Melebihi stok tersedia (${available} dus)` : `Tersedia ${formatDus(Math.max(0, available))} · ${formatRupiah(p.pricePerDus)}`}
-                      </span>
-                    </div>
-                    <NumberField
-                      aria-label={`Jumlah dus ${p.name}`}
-                      minValue={0}
-                      step={1}
-                      value={n}
-                      onChange={(v) => { setQty((q) => ({ ...q, [p.id]: Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0 })); setError(null); }}
-                      className="w-32 shrink-0"
-                      size="small"
-                    />
-                  </li>
-                );
-              })}
-            </ul>
+            {!productsData ? (
+              <div className="flex justify-center py-8"><Spinner /></div>
+            ) : (
+              <ul className="flex flex-col divide-y divide-separator-border">
+                {shown.map((p) => {
+                  const inOrder = order.items.find((i) => i.productId === p.productId)?.qtyDus ?? 0;
+                  // This order's own reservation stays usable while editing it.
+                  const available = p.availableDus + inOrder;
+                  const n = qty[p.productId] ?? 0;
+                  const over = n > available;
+                  return (
+                    <li key={p.productId} className="flex items-center gap-3 py-2.5">
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-body-medium text-text-primary">{p.name}</span>
+                        <span className={over ? "text-body-2-medium text-text-error-primary" : "text-body-2-regular text-text-secondary"}>
+                          {over ? `Melebihi stok tersedia (${available} dus)` : `Tersedia ${formatDus(Math.max(0, available))} · ${formatRupiah(existingPrice.get(p.productId) ?? p.pricePerDusRp)}`}
+                        </span>
+                      </div>
+                      <NumberField
+                        aria-label={`Jumlah dus ${p.name}`}
+                        minValue={0}
+                        step={1}
+                        value={n}
+                        onChange={(v) => { setQty((q) => ({ ...q, [p.productId]: Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0 })); setError(null); }}
+                        className="w-32 shrink-0"
+                        size="small"
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
           {error ? (
@@ -122,8 +175,8 @@ function EditOrderForm({ order, onDone }: { order: Order; onDone: () => void }) 
           <span className="text-body-2-regular text-text-secondary">{formatDus(totalDus)}</span>
           <span className="text-headline-semibold text-text-primary tabular-nums">{formatRupiah(totalRp)}</span>
         </div>
-        <Button onClick={save} disabled={lines.length === 0} className="h-11">
-          Simpan perubahan
+        <Button onClick={save} disabled={lines.length === 0 || pending} className="h-11">
+          {pending ? "Menyimpan…" : "Simpan perubahan"}
         </Button>
       </DrawerFooter>
     </>

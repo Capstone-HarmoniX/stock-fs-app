@@ -37,6 +37,21 @@ export function getDashboardSummary(signal?: AbortSignal): Promise<DashboardSumm
   return api.get<DashboardSummary>("/dashboard/summary", undefined, signal);
 }
 
+/** Sidebar badge counts, from the dashboard summary (lowStockCount, bonStoreCount, pendingDeliveries). */
+export interface Badges {
+  lowStockCount: number;
+  bonStoreCount: number;
+  pendingDeliveries: number;
+}
+
+export function getBadges(signal?: AbortSignal): Promise<Badges> {
+  return getDashboardSummary(signal).then((d) => ({
+    lowStockCount: d.lowStockCount,
+    bonStoreCount: d.bonStoreCount,
+    pendingDeliveries: d.pendingDeliveries,
+  }));
+}
+
 export interface StockPrediction {
   productId: string;
   productName: string;
