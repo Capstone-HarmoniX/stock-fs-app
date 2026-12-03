@@ -26,12 +26,37 @@ export async function dashboardSummary(ctx: Ctx, f: DashboardFilter) {
   // Daily sales per product from `from - 13` days (covers last-7 / prev-7) and 6 weeks back.
   const firstWeek = addDays(mondayOf(d), -35);
   const salesFrom = [from, firstWeek, addDays(d, -13)].sort()[0];
-  const salesRows = await db
-    .select({ productId: dailySales.productId, name: products.name, date: dailySales.date, soldDus: dailySales.soldDus, salesRp: dailySales.salesRp })
-    .from(dailySales)
-    .innerJoin(products, eq(products.id, dailySales.productId))
-    .innerJoin(categories, eq(categories.id, products.categoryId))
-    .where(and(gte(dailySales.date, salesFrom), lte(dailySales.date, to > d ? to : d), cat));
+  // Orders in the period (not cancelled); with a category, only orders that contain one.
+  const orderConds: SQL[] = [gte(orders.orderDate, from), lte(orders.orderDate, to), ne(orders.status, "dibatalkan")];
+  if (f.category) {
+    orderConds.push(sql`exists (select 1 from ${orderItems} oi join ${products} p on p.id = oi.product_id join ${categories} c on c.id = p.category_id
+      where oi.order_id = "orders"."id" and lower(btrim(c.name)) = lower(btrim(${f.category})))`);
+  }
+
+  // One parallel batch: each round trip to the pooler costs ~0.5 s from far away.
+  const [salesRows, productList, [{ totalOrders }], [{ pending }], [{ overdue }], [next], totalBon, [{ bonStores }]] = await Promise.all([
+    db
+      .select({ productId: dailySales.productId, name: products.name, date: dailySales.date, soldDus: dailySales.soldDus, salesRp: dailySales.salesRp })
+      .from(dailySales)
+      .innerJoin(products, eq(products.id, dailySales.productId))
+      .innerJoin(categories, eq(categories.id, products.categoryId))
+      .where(and(gte(dailySales.date, salesFrom), lte(dailySales.date, to > d ? to : d), cat)),
+    allProducts(db, f.category),
+    db.select({ totalOrders: count() }).from(orders).where(and(...orderConds)),
+    db.select({ pending: count() }).from(orders).where(eq(orders.status, "dipesan")),
+    db.select({ overdue: count() }).from(orders).where(and(eq(orders.status, "dipesan"), sql`${orders.scheduledDeliveryDate} < ${d}`)),
+    db
+      .select({ date: orders.scheduledDeliveryDate })
+      .from(orders)
+      .where(and(eq(orders.status, "dipesan"), gte(orders.scheduledDeliveryDate, d)))
+      .orderBy(asc(orders.scheduledDeliveryDate))
+      .limit(1),
+    totalBonRp(db),
+    db
+      .select({ bonStores: sql<number>`count(distinct ${paymentBalances.storeId})`.mapWith(Number) })
+      .from(paymentBalances)
+      .where(sql`${paymentBalances.remainingRp} > 0`),
+  ]);
 
   const inPeriod = salesRows.filter((r) => r.date >= from && r.date <= to);
   const byProduct = new Map<string, { productId: string; productName: string; soldDus: number }>();
@@ -52,31 +77,6 @@ export async function dashboardSummary(ctx: Ctx, f: DashboardFilter) {
     const weekStart = addDays(thisMonday, -7 * (5 - i));
     return { weekStart, totalRp: sumRp(weekStart, addDays(weekStart, 6)), current: i === 5 };
   });
-
-  // Orders in the period (not cancelled); with a category, only orders that contain one.
-  const orderConds: SQL[] = [gte(orders.orderDate, from), lte(orders.orderDate, to), ne(orders.status, "dibatalkan")];
-  if (f.category) {
-    orderConds.push(sql`exists (select 1 from ${orderItems} oi join ${products} p on p.id = oi.product_id join ${categories} c on c.id = p.category_id
-      where oi.order_id = "orders"."id" and lower(btrim(c.name)) = lower(btrim(${f.category})))`);
-  }
-
-  const [productList, [{ totalOrders }], [{ pending }], [{ overdue }], [next], totalBon, [{ bonStores }]] = await Promise.all([
-    allProducts(db, f.category),
-    db.select({ totalOrders: count() }).from(orders).where(and(...orderConds)),
-    db.select({ pending: count() }).from(orders).where(eq(orders.status, "dipesan")),
-    db.select({ overdue: count() }).from(orders).where(and(eq(orders.status, "dipesan"), sql`${orders.scheduledDeliveryDate} < ${d}`)),
-    db
-      .select({ date: orders.scheduledDeliveryDate })
-      .from(orders)
-      .where(and(eq(orders.status, "dipesan"), gte(orders.scheduledDeliveryDate, d)))
-      .orderBy(asc(orders.scheduledDeliveryDate))
-      .limit(1),
-    totalBonRp(db),
-    db
-      .select({ bonStores: sql<number>`count(distinct ${paymentBalances.storeId})`.mapWith(Number) })
-      .from(paymentBalances)
-      .where(sql`${paymentBalances.remainingRp} > 0`),
-  ]);
 
   const nextDelivery = next?.date
     ? {
