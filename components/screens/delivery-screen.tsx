@@ -8,12 +8,12 @@ import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui"
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Spinner } from "@/components/base/spinner/spinner";
 import { DeliverDialog } from "@/components/screens/payment-dialogs";
-import { shortagesFor } from "@/lib/domain";
+import { listOrders, type ApiOrder } from "@/lib/api/orders";
+import { listProducts, type ApiProduct } from "@/lib/api/products";
+import { useApi } from "@/lib/api/use-api";
 import { formatDate, formatDus, formatNumber, formatRupiah, relativeDay, todayISO } from "@/lib/format";
-import { useLookups, useStore } from "@/lib/store";
-import type { Order } from "@/lib/types";
-import { useOrderRows, type OrderRow } from "@/components/screens/orders-screen";
 
 interface LoadRow {
   productId: string;
@@ -35,44 +35,64 @@ const loadColumns = loadCol.columns([
   }),
 ]);
 
-export function DeliveryScreen() {
-  const { state } = useStore();
-  const { stock, product } = useLookups();
-  const [delivering, setDelivering] = useState<Order | null>(null);
+const orderCol = columnHelper<ApiOrder>();
 
-  const pending = useMemo(() => state.orders.filter((o) => o.status === "confirmed"), [state.orders]);
-  const dates = useMemo(() => [...new Set(pending.map((o) => o.deliveryDate))].sort(), [pending]);
+export function DeliveryScreen() {
+  const [delivering, setDelivering] = useState<ApiOrder | null>(null);
+
+  const pendingApi = useApi((signal) => listOrders({ status: "dipesan", sort: "scheduledDeliveryDate", limit: 100 }, signal), []);
+  const productsApi = useApi((signal) => listProducts({ limit: 100 }, signal), []);
+
+  const pending = useMemo(() => pendingApi.data?.items ?? [], [pendingApi]);
+  const stockById = useMemo(() => new Map((productsApi.data?.items ?? []).map((p: ApiProduct) => [p.productId, p.stockDus])), [productsApi]);
+
+  const dates = useMemo(() => [...new Set(pending.map((o) => o.scheduledDeliveryDate ?? "tanpa-tanggal"))].sort(), [pending]);
   const today = todayISO();
   const [picked, setPicked] = useState<string | null>(null);
-  const date = picked && dates.includes(picked) ? picked : (dates.find((d) => d >= today) ?? dates[0]);
+  const date = picked && dates.includes(picked) ? picked : (dates.find((d) => d !== "tanpa-tanggal" && d >= today) ?? dates[0]);
 
-  const orders = useMemo(() => pending.filter((o) => o.deliveryDate === date), [pending, date]);
-  const rows = useOrderRows(orders);
+  const orders = useMemo(() => pending.filter((o) => (o.scheduledDeliveryDate ?? "tanpa-tanggal") === date), [pending, date]);
 
   const load = useMemo<LoadRow[]>(() => {
-    const need = new Map<string, number>();
-    for (const o of orders) for (const i of o.items) need.set(i.productId, (need.get(i.productId) ?? 0) + i.qtyDus);
-    return [...need].map(([productId, n]) => ({ productId, name: product(productId)?.name ?? "Produk", need: n, stock: stock.get(productId) ?? 0 }));
-  }, [orders, product, stock]);
+    const need = new Map<string, { name: string; n: number }>();
+    for (const o of orders) {
+      for (const i of o.items) {
+        const cur = need.get(i.productId) ?? { name: i.productName, n: 0 };
+        cur.n += i.qtyDus;
+        need.set(i.productId, cur);
+      }
+    }
+    return [...need].map(([productId, v]) => ({ productId, name: v.name, need: v.n, stock: stockById.get(productId) ?? 0 }));
+  }, [orders, stockById]);
 
-  const columns = useMemo(() => {
-    const c = columnHelper<OrderRow>();
-    return c.columns([
-      c.accessor("storeName", { header: "Toko", cell: (x) => <span className="text-body-medium text-text-primary">{x.getValue()}</span> }),
-      c.accessor("dus", { header: "Dus", cell: (x) => formatNumber(x.getValue()), meta: { align: "end" } }),
-      c.accessor("total", { header: "Total", cell: (x) => formatRupiah(x.getValue()), meta: { align: "end" } }),
-      c.display({
+  const orderColumns = useMemo(() => {
+    return orderCol.columns([
+      orderCol.accessor("customerName", { header: "Toko", cell: (x) => <span className="text-body-medium text-text-primary">{x.getValue()}</span> }),
+      orderCol.accessor("totalDus", { header: "Dus", cell: (x) => formatNumber(x.getValue()), meta: { align: "end" } }),
+      orderCol.accessor("totalRp", { header: "Total", cell: (x) => formatRupiah(x.getValue()), meta: { align: "end" } }),
+      orderCol.display({
         id: "action",
         header: "",
-        cell: (x) => <DeliverButton order={x.row.original.order} onDeliver={setDelivering} />,
+        cell: (x) => <DeliverButton order={x.row.original} stockById={stockById} onDeliver={setDelivering} />,
         meta: { align: "end" },
       }),
     ]);
-  }, []);
+  }, [stockById]);
+
+  if ((pendingApi.loading && !pendingApi.data) || (productsApi.loading && !productsApi.data)) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title="Pengiriman" back="/pesanan" />
+        <div className="flex justify-center py-16"><Spinner /></div>
+      </div>
+    );
+  }
+
+  const refreshAll = () => { pendingApi.refresh(); productsApi.refresh(); };
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title="Pengiriman" subtitle={date ? `${relativeDay(date)} · ${orders.length} pesanan` : "Tidak ada yang perlu dikirim"} back="/pesanan" />
+      <PageHeader title="Pengiriman" subtitle={date && date !== "tanpa-tanggal" ? `${relativeDay(date)} · ${orders.length} pesanan` : "Tidak ada yang perlu dikirim"} back="/pesanan" />
 
       {dates.length === 0 ? (
         <EmptyState icon={RiTruckLine} title="Semua pesanan sudah dikirim" description="Pesanan baru akan muncul di sini sesuai tanggal kirimnya." />
@@ -86,7 +106,7 @@ export function DeliveryScreen() {
             >
               {dates.map((d) => (
                 <SegmentedControlItem key={d} id={d}>
-                  {d < today ? `${formatDate(d)} · terlambat` : formatDate(d)}
+                  {d === "tanpa-tanggal" ? "Tanpa tanggal" : d < today ? `${formatDate(d)} · terlambat` : formatDate(d)}
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
@@ -118,33 +138,43 @@ export function DeliveryScreen() {
               <SectionTitle>Toko tujuan</SectionTitle>
               <DataTable
                 label="Pesanan untuk dikirim"
-                rows={rows}
-                columns={columns}
-                rowKey={(r) => r.order.id}
-                defaultSort={[{ id: "storeName", desc: false }]}
+                rows={orders}
+                columns={orderColumns}
+                rowKey={(r) => r.orderId}
+                defaultSort={[{ id: "customerName", desc: false }]}
                 mobile={(r) => ({
-                  title: r.storeName,
-                  subtitle: `${formatDus(r.dus)} · ${formatRupiah(r.total)}`,
-                  trailing: <DeliverButton order={r.order} onDeliver={setDelivering} />,
+                  title: r.customerName,
+                  subtitle: `${formatDus(r.totalDus)} · ${formatRupiah(r.totalRp)}`,
+                  trailing: <DeliverButton order={r} stockById={stockById} onDeliver={setDelivering} />,
                 })}
               />
             </div>
           </div>
 
           <Card className="text-body-2-regular text-text-secondary">
-            Tandai terkirim setelah barang diterima toko. Stok berkurang otomatis dan pembayaran dicatat lunas atau bon.
+            Tandai terkirim setelah barang diterima toko. Stok berkurang otomatis dan pembayaran dicatat lunas atau bon sesuai pilihan saat order.
           </Card>
         </>
       )}
 
-      <DeliverDialog order={delivering} isOpen={!!delivering} onOpenChange={(o) => { if (!o) setDelivering(null); }} />
+      {delivering ? (
+        <DeliverDialog
+          orderId={delivering.orderId}
+          customerName={delivering.customerName}
+          totalDus={delivering.totalDus}
+          totalRp={delivering.totalRp}
+          paymentMethod={delivering.paymentMethod}
+          isOpen={!!delivering}
+          onOpenChange={(o) => { if (!o) setDelivering(null); }}
+          onDelivered={refreshAll}
+        />
+      ) : null}
     </div>
   );
 }
 
-function DeliverButton({ order, onDeliver }: { order: Order; onDeliver: (o: Order) => void }) {
-  const { state } = useStore();
-  const short = shortagesFor(state, order).length > 0;
+function DeliverButton({ order, stockById, onDeliver }: { order: ApiOrder; stockById: Map<string, number>; onDeliver: (o: ApiOrder) => void }) {
+  const short = order.items.some((i) => i.qtyDus > (stockById.get(i.productId) ?? 0));
   return (
     <Button size="small" variant={short ? "secondary" : "primary"} leadingIcon={RiCheckLine} onClick={() => onDeliver(order)}>
       {short ? "Stok kurang" : "Terkirim"}

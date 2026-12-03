@@ -2,63 +2,74 @@
 
 import { useState } from "react";
 import { RiErrorWarningLine, RiTruckLine } from "@remixicon/react";
-import type { Key } from "react-aria-components";
 import { FormDrawer } from "@/components/app/form-drawer";
 import { Button } from "@/components/base/buttons/button";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
 import { NumberField } from "@/components/base/number-field/number-field";
-import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { toast } from "@/components/base/toast/toast";
-import { orderDus, orderTotal } from "@/lib/domain";
+import { ApiError, toResult, type Result } from "@/lib/api/client";
+import { deliverOrder } from "@/lib/api/orders";
 import { formatDus, formatRupiah } from "@/lib/format";
-import { useLookups, useStore } from "@/lib/store";
-import type { Order, PaymentMethod } from "@/lib/types";
 
-export function DeliverDialog({ order, isOpen, onOpenChange }: { order: Order | null; isOpen: boolean; onOpenChange: (o: boolean) => void }) {
-  const { deliverOrder } = useStore();
-  const { store } = useLookups();
-  const [method, setMethod] = useState<PaymentMethod | null>(null);
+export function DeliverDialog({
+  orderId,
+  customerName,
+  totalDus,
+  totalRp,
+  paymentMethod,
+  isOpen,
+  onOpenChange,
+  onDelivered,
+}: {
+  orderId: string;
+  customerName: string;
+  totalDus: number;
+  totalRp: number;
+  /** Chosen at order time; shown as text, not picked here. */
+  paymentMethod: "cash" | "bon";
+  isOpen: boolean;
+  onOpenChange: (o: boolean) => void;
+  onDelivered?: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
   const change = (open: boolean) => {
-    if (!open) { setMethod(null); setError(null); }
+    if (pending) return;
+    if (!open) setError(null);
     onOpenChange(open);
   };
 
-  if (!order) return null;
-  const total = orderTotal(order);
-
-  const confirm = () => {
-    const r = deliverOrder(order.id, method ?? undefined);
-    if (!r.ok) return setError(r.error);
-    toast.success("Pesanan terkirim", {
-      description: `${store(order.storeId)?.name} · stok berkurang ${formatDus(orderDus(order))} · ${method === "bon" ? "dicatat sebagai bon" : "lunas"}`,
-    });
-    change(false);
+  const confirm = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await deliverOrder(orderId);
+      toast.success("Pesanan terkirim", {
+        description: `${customerName} · stok berkurang ${formatDus(totalDus)} · ${paymentMethod === "bon" ? "dicatat sebagai bon" : "lunas"}`,
+      });
+      setError(null);
+      onDelivered?.();
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Gagal menandai terkirim.");
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
     <Modal isOpen={isOpen} onOpenChange={change} size="sm">
-      <ModalHeader icon={RiTruckLine} title="Tandai terkirim?" description={`${store(order.storeId)?.name} · ${formatDus(orderDus(order))}`} closeLabel="Tutup" />
+      <ModalHeader icon={RiTruckLine} title="Tandai terkirim?" description={`${customerName} · ${formatDus(totalDus)}`} closeLabel="Tutup" />
       <ModalBody>
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between rounded-xl bg-background-secondary-default px-3 py-2.5">
             <span className="text-body-regular text-text-secondary">Total tagihan</span>
-            <span className="text-headline-semibold text-text-primary tabular-nums">{formatRupiah(total)}</span>
+            <span className="text-headline-semibold text-text-primary tabular-nums">{formatRupiah(totalRp)}</span>
           </div>
-          <div className="flex flex-col gap-2">
-            <span className="text-body-medium text-text-primary">Pembayaran</span>
-            <SegmentedControl
-              aria-label="Metode pembayaran"
-              selectedKeys={method ? new Set<Key>([method]) : new Set<Key>()}
-              onSelectionChange={(k) => { const v = [...k][0]; if (v) { setMethod(v as PaymentMethod); setError(null); } }}
-              className="w-full"
-            >
-              <SegmentedControlItem id="cash" className="flex-1">Lunas (tunai)</SegmentedControlItem>
-              <SegmentedControlItem id="bon" className="flex-1">Bon</SegmentedControlItem>
-            </SegmentedControl>
-          </div>
-          <p className="text-body-2-regular text-text-secondary">Semua barang dikirim sesuai pesanan dan stok langsung berkurang.</p>
+          <p className="text-body-2-regular text-text-secondary">
+            Pembayaran: {paymentMethod === "bon" ? "dicatat sebagai bon" : "lunas (tunai)"}. Semua barang dikirim sesuai pesanan dan stok langsung berkurang.
+          </p>
           {error ? (
             <p role="alert" className="flex items-start gap-2 rounded-xl bg-background-tertiary-error px-3 py-2 text-body-2-medium text-text-error-primary">
               <RiErrorWarningLine className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -68,8 +79,8 @@ export function DeliverDialog({ order, isOpen, onOpenChange }: { order: Order | 
         </div>
       </ModalBody>
       <ModalFooter>
-        <Button variant="secondary" onClick={() => change(false)}>Batal</Button>
-        <Button onClick={confirm}>Tandai terkirim</Button>
+        <Button variant="secondary" onClick={() => change(false)} disabled={pending}>Batal</Button>
+        <Button onClick={confirm} disabled={pending}>{pending ? "Menyimpan…" : "Tandai terkirim"}</Button>
       </ModalFooter>
     </Modal>
   );
@@ -82,13 +93,16 @@ export function PayDrawer({
   description,
   remaining,
   onPay,
+  onPaid,
 }: {
   isOpen: boolean;
   onOpenChange: (o: boolean) => void;
   title: string;
   description?: string;
   remaining: number;
-  onPay: (amount: number) => ReturnType<ReturnType<typeof useStore>["recordPayment"]>;
+  onPay: (amount: number) => Result<unknown> | Promise<unknown>;
+  /** Called after a successful payment, e.g. to refetch. */
+  onPaid?: () => void;
 }) {
   const [amount, setAmount] = useState<number>(NaN);
 
@@ -99,16 +113,21 @@ export function PayDrawer({
       title={title}
       description={description}
       submitLabel="Catat pembayaran"
-      onSubmit={() => {
-        const r = onPay(amount);
-        if (r.ok) {
+      onSubmit={() =>
+        toResult(async () => {
+          const raw = await onPay(amount);
+          // A demo onPay returns a Result; surface its error instead of succeeding.
+          const asResult = raw as Result<unknown> | undefined;
+          if (asResult && typeof asResult === "object" && "ok" in asResult && asResult.ok === false) {
+            throw new ApiError("12", asResult.error, 0);
+          }
           const left = remaining - amount;
           toast.success(left === 0 ? "Bon lunas" : "Pembayaran dicatat", {
             description: left === 0 ? formatRupiah(amount) : `${formatRupiah(amount)} diterima · sisa ${formatRupiah(left)}`,
           });
-        }
-        return r;
-      }}
+          onPaid?.();
+        })
+      }
     >
       <div className="flex items-center justify-between rounded-xl bg-background-secondary-default px-3 py-2.5">
         <span className="text-body-regular text-text-secondary">Sisa bon</span>

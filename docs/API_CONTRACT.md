@@ -7,6 +7,9 @@
 | Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
 | Implementation | All endpoints below, including [v1.4] and [v1.5], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
 | Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** / **[v1.5]** are Full-Stack proposals, need team approval |
+| Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
+| Implementation | All endpoints below, including [v1.4], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
+| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** are Full-Stack proposals, need team approval |
 
 Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **optional request fields** or **extra response fields**, so any client written against v1.2 keeps working.
 
