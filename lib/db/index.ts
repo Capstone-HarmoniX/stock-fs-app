@@ -7,12 +7,21 @@ import * as schema from "./schema";
    so the client is cached on globalThis to avoid leaking connections. */
 
 function createClient(url: string) {
-  const client = postgres(url, {
+  const options: postgres.Options<Record<string, never>> & { max_pipeline: number } = {
     // Supabase's transaction pooler (port 6543) does not support prepared statements.
     prepare: false,
     max: Number(process.env.DATABASE_POOL_MAX ?? 5),
+    // Never queue a second query on a busy connection. When more queries run at
+    // once than the pool has connections, postgres.js pipelines the extra ones,
+    // and through the transaction pooler a pipelined query with no parameters
+    // never gets an answer, so the request hangs (e.g. /dashboard/summary runs
+    // 7 queries in parallel on a pool of 5). With 0, extra queries wait for a
+    // free connection instead. postgres.js supports this option but its types
+    // leave it out, hence the widened type.
+    max_pipeline: 0,
     idle_timeout: 20,
-  });
+  };
+  const client = postgres(url, options);
   return drizzle(client, { schema });
 }
 
