@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { RiAddLine, RiFileList3Line, RiSearchLine, RiTruckLine } from "@remixicon/react";
 import { useRouter } from "next/navigation";
 import { useShell } from "@/components/app/app-shell";
@@ -8,80 +8,73 @@ import { columnHelper, DataTable } from "@/components/app/data-table";
 import { EmptyState, PageHeader } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
+import { Spinner } from "@/components/base/spinner/spinner";
 import { Tab, TabList, Tabs } from "@/components/base/tabs/tabs";
-import { OrderStatusChip, PaymentChip } from "@/components/screens/status";
-import { orderDus, orderTotal } from "@/lib/domain";
+import { ApiOrderStatusChip, ApiPaymentChip } from "@/components/screens/status";
+import { listOrders, type ApiOrder, type OrderStatus } from "@/lib/api/orders";
+import { useApi } from "@/lib/api/use-api";
 import { formatDate, formatDus, formatNumber, formatRupiah } from "@/lib/format";
-import { useLookups, useStore } from "@/lib/store";
-import type { Order, OrderStatus, Payment } from "@/lib/types";
 
-export interface OrderRow {
-  order: Order;
-  storeName: string;
-  dus: number;
-  total: number;
-  payment?: Payment;
-}
-
-const col = columnHelper<OrderRow>();
-export const orderColumns = col.columns([
-  col.accessor("storeName", { header: "Toko", cell: (c) => <span className="text-body-medium text-text-primary">{c.getValue()}</span> }),
-  col.accessor((r) => r.order.deliveryDate, { id: "date", header: "Tanggal kirim", cell: (c) => formatDate(c.getValue()) }),
-  col.accessor((r) => r.order.items.length, { id: "items", header: "Produk", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
-  col.accessor("dus", { header: "Dus", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
-  col.accessor("total", { header: "Total", cell: (c) => <span className="text-body-semibold">{formatRupiah(c.getValue())}</span>, meta: { align: "end" } }),
+const col = columnHelper<ApiOrder>();
+const columns = col.columns([
+  col.accessor("customerName", { header: "Toko", cell: (c) => <span className="text-body-medium text-text-primary">{c.getValue()}</span> }),
+  col.accessor((r) => r.scheduledDeliveryDate ?? r.orderDate, { id: "date", header: "Tanggal kirim", cell: (c) => formatDate(c.getValue()) }),
+  col.accessor((r) => r.items.length, { id: "items", header: "Produk", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
+  col.accessor("totalDus", { id: "dus", header: "Dus", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
+  col.accessor("totalRp", { id: "total", header: "Total", cell: (c) => <span className="text-body-semibold">{formatRupiah(c.getValue())}</span>, meta: { align: "end" } }),
   col.display({
     id: "status",
     header: "Status",
-    cell: (c) => (c.row.original.order.status === "delivered" ? <PaymentChip payment={c.row.original.payment} /> : <OrderStatusChip status={c.row.original.order.status} />),
+    cell: (c) => (c.row.original.status === "dikirim" ? <ApiPaymentChip status={c.row.original.paymentStatus} remainingRp={c.row.original.remainingRp} /> : <ApiOrderStatusChip status={c.row.original.status} />),
   }),
 ]);
 
-export function orderMobileRow(r: OrderRow) {
-  return {
-    title: r.storeName,
-    subtitle: `Kirim ${formatDate(r.order.deliveryDate)} · ${formatDus(r.dus)} · ${r.order.items.length} produk`,
-    trailing: (
-      <>
-        <span className="text-body-semibold text-text-primary tabular-nums">{formatRupiah(r.total)}</span>
-        {r.order.status === "delivered" ? <PaymentChip payment={r.payment} /> : <OrderStatusChip status={r.order.status} />}
-      </>
-    ),
-  };
-}
-
-export function useOrderRows(orders: Order[]): OrderRow[] {
-  const { store, paymentFor } = useLookups();
-  return useMemo(
-    () => orders.map((o) => ({ order: o, storeName: store(o.storeId)?.name ?? "Toko", dus: orderDus(o), total: orderTotal(o), payment: paymentFor(o.id) })),
-    [orders, store, paymentFor],
-  );
-}
+const TAB_TO_STATUS: Record<"belum" | "terkirim" | "batal", OrderStatus> = {
+  belum: "dipesan",
+  terkirim: "dikirim",
+  batal: "dibatalkan",
+};
 
 export function OrdersScreen() {
-  const { state } = useStore();
   const { openNewOrder } = useShell();
   const router = useRouter();
-  const [tab, setTab] = useState<OrderStatus>("confirmed");
+  const [tab, setTab] = useState<"belum" | "terkirim" | "batal">("belum");
   const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(t);
+  }, [query]);
 
-  const counts = useMemo(() => {
-    const c: Record<OrderStatus, number> = { confirmed: 0, delivered: 0, cancelled: 0 };
-    for (const o of state.orders) c[o.status]++;
-    return c;
-  }, [state.orders]);
+  const status = TAB_TO_STATUS[tab];
+  const { data, loading, error, refresh } = useApi(
+    (signal) =>
+      listOrders(
+        { status, customerName: debounced || undefined, sort: status === "dipesan" ? "scheduledDeliveryDate" : "orderDate", limit: 50 },
+        signal,
+      ),
+    [status, debounced],
+  );
+  // Tab counts come from tiny per-status queries (limit=1, read `total`).
+  const counts = useApi(
+    async () => {
+      // Sequential: the transaction pooler stalls on parallel queries from one request.
+      const belum = await listOrders({ status: "dipesan", limit: 1 });
+      const terkirim = await listOrders({ status: "dikirim", limit: 1 });
+      const batal = await listOrders({ status: "dibatalkan", limit: 1 });
+      return { belum: belum.total, terkirim: terkirim.total, batal: batal.total };
+    },
+    [],
+  );
 
-  const all = useOrderRows(state.orders);
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return all.filter((r) => r.order.status === tab).filter((r) => !q || r.storeName.toLowerCase().includes(q));
-  }, [all, tab, query]);
+  const rows = data?.items ?? [];
+  const c = counts.data ?? { belum: 0, terkirim: 0, batal: 0 };
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Pesanan"
-        subtitle={`${counts.confirmed} menunggu dikirim`}
+        subtitle={`${c.belum} menunggu dikirim`}
         actions={
           <>
             <Button size="small" variant="secondary" leadingIcon={RiTruckLine} onClick={() => router.push("/pengiriman")}>Kirim</Button>
@@ -90,33 +83,48 @@ export function OrdersScreen() {
         }
       />
 
-      <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as OrderStatus)}>
+      <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as typeof tab)}>
         <TabList aria-label="Status pesanan">
-          <Tab id="confirmed" count={counts.confirmed}>Belum dikirim</Tab>
-          <Tab id="delivered" count={counts.delivered}>Terkirim</Tab>
-          <Tab id="cancelled" count={counts.cancelled}>Batal</Tab>
+          <Tab id="belum" count={c.belum}>Belum dikirim</Tab>
+          <Tab id="terkirim" count={c.terkirim}>Terkirim</Tab>
+          <Tab id="batal" count={c.batal}>Batal</Tab>
         </TabList>
       </Tabs>
 
       <SearchField aria-label="Cari toko" placeholder="Cari nama toko" value={query} onChange={setQuery} clearLabel="Hapus" icon={RiSearchLine} className="sm:max-w-xs" />
 
-      <DataTable
-        key={tab}
-        label="Daftar pesanan"
-        rows={rows}
-        columns={orderColumns}
-        rowKey={(r) => r.order.id}
-        rowHref={(r) => `/pesanan/${r.order.id}`}
-        mobile={orderMobileRow}
-        defaultSort={[{ id: "date", desc: tab !== "confirmed" }]}
-        empty={
-          <EmptyState
-            icon={RiFileList3Line}
-            title={query ? "Tidak ada yang cocok" : "Belum ada pesanan di sini"}
-            action={tab === "confirmed" && !query ? <Button leadingIcon={RiAddLine} onClick={() => openNewOrder()}>Catat pesanan</Button> : undefined}
-          />
-        }
-      />
+      {error ? (
+        <EmptyState icon={RiFileList3Line} title="Gagal memuat pesanan" description={error} action={<button type="button" onClick={refresh} className="text-body-medium text-accent-600">Coba lagi</button>} />
+      ) : loading && !data ? (
+        <div className="flex justify-center py-16"><Spinner /></div>
+      ) : (
+        <DataTable
+          key={tab}
+          label="Daftar pesanan"
+          rows={rows}
+          columns={columns}
+          rowKey={(r) => r.orderId}
+          rowHref={(r) => `/pesanan/${r.orderId}`}
+          defaultSort={[{ id: "date", desc: tab !== "belum" }]}
+          mobile={(r) => ({
+            title: r.customerName,
+            subtitle: `Kirim ${formatDate(r.scheduledDeliveryDate ?? r.orderDate)} · ${formatDus(r.totalDus)} · ${r.items.length} produk`,
+            trailing: (
+              <>
+                <span className="text-body-semibold text-text-primary tabular-nums">{formatRupiah(r.totalRp)}</span>
+                {r.status === "dikirim" ? <ApiPaymentChip status={r.paymentStatus} remainingRp={r.remainingRp} /> : <ApiOrderStatusChip status={r.status} />}
+              </>
+            ),
+          })}
+          empty={
+            <EmptyState
+              icon={RiFileList3Line}
+              title={debounced ? "Tidak ada yang cocok" : "Belum ada pesanan di sini"}
+              action={tab === "belum" && !debounced ? <Button leadingIcon={RiAddLine} onClick={() => openNewOrder()}>Catat pesanan</Button> : undefined}
+            />
+          }
+        />
+      )}
     </div>
   );
 }

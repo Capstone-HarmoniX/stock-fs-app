@@ -10,41 +10,22 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Spinner } from "@/components/base/spinner/spinner";
 import { Textarea } from "@/components/base/textarea/textarea";
 import { toast } from "@/components/base/toast/toast";
+import { toResult } from "@/lib/api/client";
+import { createStore, listStores, updateStore, type ApiStore } from "@/lib/api/stores";
+import { useApi } from "@/lib/api/use-api";
 import { formatNumber, formatRupiah } from "@/lib/format";
-import { useLookups, useStore } from "@/lib/store";
-import type { Store } from "@/lib/types";
 
-interface CustomerRow {
-  store: Store;
-  orders: number;
-  outstanding: number;
-}
-
-const col = columnHelper<CustomerRow>();
+const col = columnHelper<ApiStore>();
 const columns = col.columns([
-  col.accessor((r) => r.store.name, {
-    id: "name",
-    header: "Nama pelanggan",
-    cell: (c) => <span className="text-body-medium text-text-primary">{c.getValue()}</span>,
-  }),
-  col.accessor((r) => r.store.area, {
-    id: "area",
-    header: "Area",
-    cell: (c) => <span className="text-text-secondary">{c.getValue() || "–"}</span>,
-  }),
-  col.accessor((r) => r.store.phone ?? "", {
-    id: "phone",
-    header: "Telepon",
-    cell: (c) => <span dir="ltr" className="text-text-secondary">{c.getValue() || "–"}</span>,
-  }),
-  col.accessor("orders", {
-    header: "Pesanan",
-    cell: (c) => formatNumber(c.getValue()),
-    meta: { align: "end" },
-  }),
-  col.accessor("outstanding", {
+  col.accessor("name", { id: "name", header: "Nama pelanggan", cell: (c) => <span className="text-body-medium text-text-primary">{c.getValue()}</span> }),
+  col.accessor("area", { id: "area", header: "Area", cell: (c) => <span className="text-text-secondary">{c.getValue() || "–"}</span> }),
+  col.accessor((r) => r.phone ?? "", { id: "phone", header: "Telepon", cell: (c) => <span dir="ltr" className="text-text-secondary">{c.getValue() || "–"}</span> }),
+  col.accessor("openBonCount", { id: "bon", header: "Nota bon", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
+  col.accessor("outstandingRp", {
+    id: "outstanding",
     header: "Sisa bon",
     cell: (c) => c.getValue() > 0
       ? <Chip color="rose" variant="caption">{formatRupiah(c.getValue())}</Chip>
@@ -54,32 +35,21 @@ const columns = col.columns([
 ]);
 
 export function CustomersScreen() {
-  const { state } = useStore();
-  const { outstanding } = useLookups();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"aktif" | "arsip">("aktif");
   const [adding, setAdding] = useState(false);
 
-  const all = useMemo<CustomerRow[]>(() => {
-    const orderCount = new Map<string, number>();
-    for (const order of state.orders) {
-      orderCount.set(order.storeId, (orderCount.get(order.storeId) ?? 0) + 1);
-    }
-    return state.stores.map((store) => ({
-      store,
-      orders: orderCount.get(store.id) ?? 0,
-      outstanding: outstanding.get(store.id) ?? 0,
-    }));
-  }, [state.stores, state.orders, outstanding]);
+  const { data, loading, error, refresh } = useApi((signal) => listStores({}, signal), []);
+  const all = useMemo(() => data?.items ?? [], [data]);
+  const active = useMemo(() => all.filter((s) => !s.archived), [all]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return all
-      .filter(({ store }) => (filter === "arsip" ? !!store.archived : !store.archived))
-      .filter(({ store }) => !q || `${store.name} ${store.area} ${store.phone ?? ""}`.toLowerCase().includes(q));
-  }, [all, filter, query]);
+    const base = filter === "arsip" ? all.filter((s) => s.archived) : active;
+    return base.filter((s) => !q || `${s.name} ${s.area} ${s.phone ?? ""}`.toLowerCase().includes(q));
+  }, [all, active, filter, query]);
 
-  const activeCount = all.filter(({ store }) => !store.archived).length;
+  const activeCount = active.length;
   const archivedCount = all.length - activeCount;
 
   return (
@@ -91,15 +61,7 @@ export function CustomersScreen() {
       />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <SearchField
-          aria-label="Cari pelanggan"
-          placeholder="Cari pelanggan"
-          value={query}
-          onChange={setQuery}
-          clearLabel="Hapus"
-          icon={RiSearchLine}
-          className="sm:max-w-xs"
-        />
+        <SearchField aria-label="Cari pelanggan" placeholder="Cari pelanggan" value={query} onChange={setQuery} clearLabel="Hapus" icon={RiSearchLine} className="sm:max-w-xs" />
         <SegmentedControl
           aria-label="Saring pelanggan"
           selectedKeys={new Set([filter])}
@@ -110,37 +72,53 @@ export function CustomersScreen() {
         </SegmentedControl>
       </div>
 
-      <DataTable
-        label="Daftar pelanggan"
-        rows={rows}
-        columns={columns}
-        rowKey={(r) => r.store.id}
-        rowHref={(r) => `/toko/${r.store.id}`}
-        defaultSort={[{ id: "name", desc: false }]}
-        pageSize={20}
-        mobile={(r) => ({
-          title: r.store.name,
-          subtitle: [r.store.area, r.store.phone].filter(Boolean).join(" · ") || "Belum ada detail kontak",
-          trailing: r.outstanding > 0
-            ? <Chip color="rose" variant="caption">{formatRupiah(r.outstanding)}</Chip>
-            : <span className="text-caption-1-regular text-text-tertiary">{formatNumber(r.orders)} pesanan</span>,
-        })}
-        empty={
-          <EmptyState
-            icon={RiContactsBook2Line}
-            title={rows.length === 0 && query ? "Tidak ada yang cocok" : filter === "arsip" ? "Tidak ada pelanggan diarsipkan" : "Belum ada pelanggan"}
-            description={all.length === 0 ? "Tambahkan pelanggan untuk mulai mencatat pesanan." : undefined}
-            action={all.length === 0 ? <Button leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Tambah pelanggan</Button> : undefined}
-          />
-        }
-      />
+      {error ? (
+        <EmptyState icon={RiContactsBook2Line} title="Gagal memuat pelanggan" description={error} action={<Button onClick={refresh}>Coba lagi</Button>} />
+      ) : loading && !data ? (
+        <div className="flex justify-center py-16"><Spinner /></div>
+      ) : (
+        <DataTable
+          label="Daftar pelanggan"
+          rows={rows}
+          columns={columns}
+          rowKey={(r) => r.storeId}
+          rowHref={(r) => `/toko/${r.storeId}`}
+          defaultSort={[{ id: "name", desc: false }]}
+          pageSize={20}
+          mobile={(r) => ({
+            title: r.name,
+            subtitle: [r.area, r.phone].filter(Boolean).join(" · ") || "Belum ada detail kontak",
+            trailing: r.outstandingRp > 0
+              ? <Chip color="rose" variant="caption">{formatRupiah(r.outstandingRp)}</Chip>
+              : <span className="text-caption-1-regular text-text-tertiary">{formatNumber(r.openBonCount)} bon</span>,
+          })}
+          empty={
+            <EmptyState
+              icon={RiContactsBook2Line}
+              title={all.length === 0 ? "Belum ada pelanggan" : filter === "arsip" ? "Tidak ada pelanggan diarsipkan" : "Tidak ada yang cocok"}
+              description={all.length === 0 ? "Tambahkan pelanggan untuk mulai mencatat pesanan." : undefined}
+              action={all.length === 0 ? <Button leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Tambah pelanggan</Button> : undefined}
+            />
+          }
+        />
+      )}
 
-      <CustomerDrawer isOpen={adding} onOpenChange={setAdding} />
+      <CustomerDrawer isOpen={adding} onOpenChange={setAdding} onSaved={refresh} />
     </div>
   );
 }
 
-export function CustomerDrawer({ isOpen, onOpenChange, store }: { isOpen: boolean; onOpenChange: (open: boolean) => void; store?: Store }) {
+export function CustomerDrawer({
+  isOpen,
+  onOpenChange,
+  store,
+  onSaved,
+}: {
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  store?: ApiStore;
+  onSaved?: () => void;
+}) {
   // A fresh form on every open, without remounting on close (keeps the exit animation).
   const [opens, setOpens] = useState(0);
   const [wasOpen, setWasOpen] = useState(isOpen);
@@ -148,11 +126,20 @@ export function CustomerDrawer({ isOpen, onOpenChange, store }: { isOpen: boolea
     setWasOpen(isOpen);
     if (isOpen) setOpens((n) => n + 1);
   }
-  return <CustomerForm key={`${store?.id ?? "new"}-${opens}`} isOpen={isOpen} onOpenChange={onOpenChange} store={store} />;
+  return <CustomerForm key={`${store?.storeId ?? "new"}-${opens}`} isOpen={isOpen} onOpenChange={onOpenChange} store={store} onSaved={onSaved} />;
 }
 
-function CustomerForm({ isOpen, onOpenChange, store }: { isOpen: boolean; onOpenChange: (open: boolean) => void; store?: Store }) {
-  const { addStore, updateStore } = useStore();
+function CustomerForm({
+  isOpen,
+  onOpenChange,
+  store,
+  onSaved,
+}: {
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  store?: ApiStore;
+  onSaved?: () => void;
+}) {
   const [name, setName] = useState(store?.name ?? "");
   const [area, setArea] = useState(store?.area ?? "");
   const [phone, setPhone] = useState(store?.phone ?? "");
@@ -165,17 +152,20 @@ function CustomerForm({ isOpen, onOpenChange, store }: { isOpen: boolean; onOpen
       title={store ? "Ubah pelanggan" : "Pelanggan baru"}
       description={store ? undefined : "Simpan data toko agar dapat dipilih saat membuat pesanan."}
       submitLabel={store ? "Simpan" : "Tambah pelanggan"}
-      onSubmit={() => {
-        const input = {
-          name: name.trim(),
-          area: area.trim(),
-          phone: phone.trim() || undefined,
-          notes: notes.trim() || undefined,
-        };
-        const result = store ? updateStore(store.id, input) : addStore(input);
-        if (result.ok) toast.success(store ? "Pelanggan diperbarui" : "Pelanggan ditambahkan", { description: input.name });
-        return result;
-      }}
+      onSubmit={() =>
+        toResult(async () => {
+          const input = {
+            name: name.trim(),
+            area: area.trim(),
+            phone: phone.trim() || null,
+            notes: notes.trim() || null,
+          };
+          if (store) await updateStore(store.storeId, input);
+          else await createStore(input);
+          toast.success(store ? "Pelanggan diperbarui" : "Pelanggan ditambahkan", { description: input.name });
+          onSaved?.();
+        })
+      }
     >
       <Input label="Nama pelanggan" placeholder="mis. Toko Madura Pak Slamet" value={name} onChange={setName} isRequired autoFocus={!store} />
       <Input label="Area" placeholder="mis. Jl. Kenanga" value={area} onChange={setArea} />

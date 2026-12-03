@@ -1,26 +1,41 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { RiLockLine, RiMailLine } from "@remixicon/react";
-import { useRouter } from "next/navigation";
+import { RiLockLine, RiUserLine } from "@remixicon/react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ThemeSwitch } from "@/components/app/theme-switch";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
+import { ApiError } from "@/lib/api/client";
+import { login } from "@/lib/api/auth";
 
 export function LoginScreen() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const params = useSearchParams();
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
-  // UI only: Supabase Auth replaces this check when the backend lands.
-  const submit = (e: FormEvent) => {
+  // Only follow an internal path from ?next= (starts with "/", not "//").
+  const nextParam = params.get("next");
+  const next = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/";
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!email.includes("@") || password.length < 6) {
-      setError("Masukkan email yang benar dan kata sandi minimal 6 karakter.");
+    if (pending) return;
+    if (!username.trim() || password.length < 6) {
+      setError("Masukkan username dan kata sandi minimal 6 karakter.");
       return;
     }
-    router.push("/");
+    setPending(true);
+    try {
+      await login(username.trim(), password);
+      router.replace(next);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Tidak bisa masuk. Coba lagi.");
+      setPending(false);
+    }
   };
 
   return (
@@ -37,10 +52,10 @@ export function LoginScreen() {
           </div>
         </div>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Input label="Email" type="email" autoComplete="email" inputDir="ltr" leadingIcon={RiMailLine} value={email} onChange={(v) => { setEmail(v); setError(null); }} isRequired />
-          <Input label="Kata sandi" type="password" autoComplete="current-password" leadingIcon={RiLockLine} value={password} onChange={(v) => { setPassword(v); setError(null); }} isRequired />
+          <Input label="Username" autoComplete="username" inputDir="ltr" leadingIcon={RiUserLine} value={username} onChange={(v) => { setUsername(v); setError(null); }} isRequired isDisabled={pending} />
+          <Input label="Kata sandi" type="password" autoComplete="current-password" leadingIcon={RiLockLine} value={password} onChange={(v) => { setPassword(v); setError(null); }} isRequired isDisabled={pending} />
           {error ? <p role="alert" className="text-body-2-medium text-text-error-primary">{error}</p> : null}
-          <Button type="submit" className="h-11 w-full">Masuk</Button>
+          <Button type="submit" className="h-11 w-full" disabled={pending}>{pending ? "Memproses…" : "Masuk"}</Button>
         </form>
       </div>
     </main>

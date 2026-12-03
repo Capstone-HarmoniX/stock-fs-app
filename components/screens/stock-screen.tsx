@@ -8,18 +8,11 @@ import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Spinner } from "@/components/base/spinner/spinner";
 import { ProductDrawer } from "@/components/screens/stock-drawers";
-import { stockStatus, type StockStatus } from "@/lib/domain";
+import { listProducts, type ApiProduct, type StockStatus } from "@/lib/api/products";
+import { useApi } from "@/lib/api/use-api";
 import { formatDus, formatNumber, formatRupiah } from "@/lib/format";
-import { useLookups, useStore } from "@/lib/store";
-import type { Product } from "@/lib/types";
-
-interface StockRow {
-  product: Product;
-  stock: number;
-  reserved: number;
-  status: StockStatus;
-}
 
 function StatusChip({ status }: { status: StockStatus }) {
   if (status === "habis") return <Chip color="rose" variant="caption">Habis</Chip>;
@@ -27,59 +20,44 @@ function StatusChip({ status }: { status: StockStatus }) {
   return <Chip color="lime" variant="caption">Aman</Chip>;
 }
 
-const col = columnHelper<StockRow>();
+const col = columnHelper<ApiProduct>();
 const columns = col.columns([
-  col.accessor((r) => r.product.name, {
-    id: "name",
-    header: "Produk",
-    cell: (c) => <span className="text-body-medium text-text-primary">{c.row.original.product.name}</span>,
-  }),
-  col.accessor((r) => r.product.category, { id: "category", header: "Kategori" }),
-  col.accessor((r) => r.product.pricePerDus, { id: "price", header: "Harga/dus", cell: (c) => formatRupiah(c.getValue()), meta: { align: "end" } }),
-  col.accessor("reserved", { header: "Dipesan", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
-  col.accessor((r) => r.product.minStockDus, { id: "min", header: "Minimum", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
-  col.accessor("stock", {
+  col.accessor("name", { id: "name", header: "Produk", cell: (c) => <span className="text-body-medium text-text-primary">{c.getValue()}</span> }),
+  col.accessor("category", { id: "category", header: "Kategori" }),
+  col.accessor("pricePerDusRp", { id: "price", header: "Harga/dus", cell: (c) => formatRupiah(c.getValue()), meta: { align: "end" } }),
+  col.accessor("reservedDus", { id: "reserved", header: "Dipesan", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
+  col.accessor("minStockDus", { id: "min", header: "Minimum", cell: (c) => formatNumber(c.getValue()), meta: { align: "end" } }),
+  col.accessor("stockDus", {
+    id: "stock",
     header: "Stok (dus)",
     cell: (c) => <span className="text-body-semibold text-text-primary">{formatNumber(c.getValue())}</span>,
     meta: { align: "end" },
   }),
-  col.accessor((r) => r.status, {
-    id: "status",
-    header: "Status",
-    cell: (c) => <StatusChip status={c.getValue()} />,
-  }),
+  col.accessor("stockStatus", { id: "status", header: "Status", cell: (c) => <StatusChip status={c.getValue()} /> }),
 ]);
 
 export function StockScreen() {
-  const { state } = useStore();
-  const { stock, reserved } = useLookups();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "menipis" | "habis" | "arsip">("all");
   const [adding, setAdding] = useState(false);
 
-  const all = useMemo<StockRow[]>(
-    () =>
-      state.products.map((p) => {
-        const s = stock.get(p.id) ?? 0;
-        return { product: p, stock: s, reserved: reserved.get(p.id) ?? 0, status: stockStatus(s, p.minStockDus) };
-      }),
-    [state.products, stock, reserved],
-  );
+  // Fetch everything once (active + archived), then split client-side (INTEGRATION.md §9.2).
+  const { data, loading, error, refresh } = useApi((signal) => listProducts({}, signal), []);
+  const all = useMemo(() => data?.items ?? [], [data]);
+  const active = useMemo(() => all.filter((p) => !p.archived), [all]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return all
-      .filter((r) => (filter === "arsip" ? !!r.product.archived : !r.product.archived))
-      .filter((r) => (filter === "menipis" || filter === "habis" ? r.status === filter : true))
-      .filter((r) => !q || `${r.product.name} ${r.product.category}`.toLowerCase().includes(q));
-  }, [all, filter, query]);
+    const base = filter === "arsip" ? all.filter((p) => p.archived) : active;
+    return base
+      .filter((p) => (filter === "menipis" || filter === "habis" ? p.stockStatus === filter : true))
+      .filter((p) => !q || `${p.name} ${p.category}`.toLowerCase().includes(q));
+  }, [all, active, filter, query]);
 
-  const active = all.filter((r) => !r.product.archived);
-  const lowCount = active.filter((r) => r.status === "menipis").length;
-  const emptyCount = active.filter((r) => r.status === "habis").length;
+  const lowCount = active.filter((p) => p.stockStatus === "menipis").length;
+  const emptyCount = active.filter((p) => p.stockStatus === "habis").length;
   const archivedCount = all.length - active.length;
-  const total = active.reduce((s, r) => s + r.stock, 0);
-  const noProducts = state.products.length === 0;
+  const total = active.reduce((s, p) => s + p.stockDus, 0);
 
   return (
     <div className="flex flex-col gap-4">
@@ -103,34 +81,40 @@ export function StockScreen() {
         </SegmentedControl>
       </div>
 
-      <DataTable
-        label="Daftar stok"
-        rows={rows}
-        columns={columns}
-        rowKey={(r) => r.product.id}
-        rowHref={(r) => `/stok/${r.product.id}`}
-        defaultSort={[{ id: "status", desc: true }]}
-        mobile={(r) => ({
-          title: r.product.name,
-          subtitle: `${r.product.category} · ${formatRupiah(r.product.pricePerDus)}/dus${r.reserved ? ` · dipesan ${r.reserved}` : ""}`,
-          trailing: (
-            <>
-              <span className="text-headline-semibold text-text-primary tabular-nums">{formatNumber(r.stock)}</span>
-              <StatusChip status={r.status} />
-            </>
-          ),
-        })}
-        empty={
-          <EmptyState
-            icon={RiBox3Line}
-            title={noProducts ? "Belum ada produk" : "Tidak ada yang cocok"}
-            description={noProducts ? "Tambahkan produk dan stok awal dalam satuan dus." : undefined}
-            action={noProducts ? <Button leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Tambah produk</Button> : undefined}
-          />
-        }
-      />
+      {error ? (
+        <EmptyState icon={RiBox3Line} title="Gagal memuat stok" description={error} action={<Button onClick={refresh}>Coba lagi</Button>} />
+      ) : loading && !data ? (
+        <div className="flex justify-center py-16"><Spinner /></div>
+      ) : (
+        <DataTable
+          label="Daftar stok"
+          rows={rows}
+          columns={columns}
+          rowKey={(p) => p.productId}
+          rowHref={(p) => `/stok/${p.productId}`}
+          defaultSort={[{ id: "status", desc: true }]}
+          mobile={(p) => ({
+            title: p.name,
+            subtitle: `${p.category} · ${formatRupiah(p.pricePerDusRp)}/dus${p.reservedDus ? ` · dipesan ${p.reservedDus}` : ""}`,
+            trailing: (
+              <>
+                <span className="text-headline-semibold text-text-primary tabular-nums">{formatNumber(p.stockDus)}</span>
+                <StatusChip status={p.stockStatus} />
+              </>
+            ),
+          })}
+          empty={
+            <EmptyState
+              icon={RiBox3Line}
+              title={all.length === 0 ? "Belum ada produk" : filter === "arsip" ? "Tidak ada produk diarsipkan" : "Tidak ada yang cocok"}
+              description={all.length === 0 ? "Tambahkan produk dan stok awal dalam satuan dus." : undefined}
+              action={all.length === 0 ? <Button leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Tambah produk</Button> : undefined}
+            />
+          }
+        />
+      )}
 
-      <ProductDrawer isOpen={adding} onOpenChange={setAdding} />
+      <ProductDrawer isOpen={adding} onOpenChange={setAdding} onSaved={refresh} />
     </div>
   );
 }
