@@ -3,10 +3,10 @@
 | Item | Value |
 |---|---|
 | Based on | Team contract `API_Contract_A26-CS018_v1.2` (A26-CS018) |
-| This revision | **v1.4 draft (Full-Stack)** — 2026-11-30 |
+| This revision | **v1.5 draft (Full-Stack)** — 2026-12-04 |
 | Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
-| Implementation | All endpoints below, including [v1.4], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
-| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** are Full-Stack proposals, need team approval |
+| Implementation | All endpoints below, including [v1.4] and [v1.5], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
+| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** / **[v1.5]** are Full-Stack proposals, need team approval |
 
 Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **optional request fields** or **extra response fields**, so any client written against v1.2 keeps working.
 
@@ -37,7 +37,7 @@ Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **o
 | 12 | Format `[nama_field]` tidak valid | 400 |
 | 13 | Data tidak ditemukan | 404 |
 | 14 | Stok tidak mencukupi | 409 |
-| 15 | Metode pembayaran tidak valid (cash / bon) | 400 |
+| 15 | Metode pembayaran tidak valid (cash / bon); **[v1.5]** also `bon` for a store of type `toko` | 400 |
 | 16 | Pesanan sudah lunas | 409 |
 | 17 | Username atau password salah | 401 |
 | 18 | Token tidak valid atau kedaluwarsa | 401 |
@@ -142,11 +142,11 @@ Request:
 
 | Field | Type | Req | Notes |
 |---|---|---|---|
-| customerName | string(100) | * | store name. Matched case-insensitively; unknown name creates the store |
+| customerName | string(100) | * | store name. Matched case-insensitively; unknown name creates the store (**[v1.5]** as `toko`) |
 | **+** storeId | string(36) | | if sent, used instead of `customerName` (which may then be empty) |
 | orderDate | string(10) | * | default today if omitted [v1.3 relaxes required] |
 | **+** scheduledDeliveryDate | string(10) | | planned delivery (Wed/Fri), ≥ `orderDate` |
-| paymentMethod | string(10) | * | `cash` or `bon`, else **15** (empty → **11**) |
+| paymentMethod | string(10) | * | `cash` or `bon`, else **15** (empty → **11**). **[v1.5]** `bon` only for an `agen`; a `toko` → **15** |
 | items[] | array | * | ≥ 1 item, no duplicate `productId` (→ 12) |
 | items[].productId | string(36) | * | must exist (→ 13) |
 | items[].qtyDus | integer | * | > 0 |
@@ -289,6 +289,23 @@ Backend decisions (implemented):
 - **Error codes for a wrong status:** there's no "not delivered" / "not cancelled" code, so O5 and O6 reuse 20 / 22 with a message that names the actual state.
 - **DB:** `products.archived` and `stores.archived` (boolean, default false), and the `stock_movements_sign` check now allows a positive `delivery` row when it has a note (migration `0002`).
 
+### 4.2 Store type: toko / agen [v1.5]
+
+Customers are split into two types. A **toko** pays lunas only (cash). An **agen** may also take **bon** (tempo: the existing bon flow, partial payments, no due date).
+
+| # | Endpoint | Purpose / body | Return | Codes |
+|---|---|---|---|---|
+| T8 | `POST /stores`, `PATCH /stores/{storeId}` (extend T3 / T4) | optional `type`: `toko` (default on create) or `agen`; other values → 12, `null` on PATCH → 11 | store as in T1 + `type` | 00, 11, 12, 13, 21 |
+| T9 | `GET /stores`, `GET /stores/{storeId}` (extend T1 / T2) | optional query `type` (`toko` \| `agen`, omit = all); add `type` to each store | as T1 / T2 + `type` | 00, 12, 13, 18 |
+| O7 | `POST /orders` (extend 3.7) | `paymentMethod: "bon"` for a `toko` → **15** "Pelanggan toko hanya bisa bayar lunas (cash). Bon/tempo hanya untuk agen." Checked after the items, so 12 / 13 for items come first. An unknown `customerName` creates a `toko`, so its first order must be `cash` (or create it as `agen` with T3 first) | as 3.7 | 00, 11, 12, 13, 15, 18, 99 |
+
+Backend decisions (implemented):
+- **Existing stores become `toko`** (migration `0003`, column default). Their existing bon is not touched: it stays in `/receivables` and can be paid with B1 / B2 / 3.10 as before. Only **new** bon orders are refused.
+- **agen → toko is allowed while bon is open**, for the same reason; the type only gates new bon orders. Reopening (O6) an old cancelled bon order also keeps it bon.
+- **Reuses code 15** (wrong payment method) instead of adding a new code.
+- `code` stays `TOKO-xxx` for both types (it is only the anonymous id sent to the AI service).
+- FE: store form needs a toko / agen picker; the new-order form shows **Bon** only when the picked store is an `agen`; customer list can filter by type.
+
 ---
 
 ## 5. FE coverage — every current action has an endpoint
@@ -345,3 +362,4 @@ Backend decisions (implemented):
 6. Token lifetime follows Supabase (3600 s + refresh) instead of the 86400 in the sample.
 7. Doc fixes: history table says 1.0.0 for a v1.2 file; samples use `P001` while IDs are UUID; §4.2 uses code 12 for HTTP 415.
 8. **[v1.4]** Archive/delete for products and stores (P3–P5, T5–T7) and order edit/revert/reopen (O4–O6), plus code **25**. Delete only when there's no history, otherwise archive. Order edit keeps existing lines' original price. Revert-delivery restores stock in one transaction and leaves the bill alone (it belongs to the order, not the delivery).
+9. **[v1.5]** Store type `toko` / `agen` (4.2): toko pays lunas only, agen may take bon (tempo). Existing stores become toko and keep their open bon.

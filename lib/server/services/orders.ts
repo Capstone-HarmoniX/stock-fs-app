@@ -4,7 +4,9 @@ import { ApiError, CODES, badFormat, notFound, type Page } from "../http";
 import type { Ctx } from "../route";
 import { jakartaIso } from "../time";
 import { likeTerm, num, today, userRefs } from "./common";
-import { findOrCreateStore } from "./stores";
+import { findOrCreateStore, type StoreType } from "./stores";
+
+const TOKO_LUNAS_ONLY = "Pelanggan toko hanya bisa bayar lunas (cash). Bon/tempo hanya untuk agen.";
 
 const { orders, orderItems, payments, paymentEntries, stores, products, stockMovements } = schema;
 
@@ -185,9 +187,9 @@ export async function createOrder(ctx: Ctx, input: OrderInput) {
   if (input.scheduledDeliveryDate && input.scheduledDeliveryDate < orderDate) throw badFormat("scheduledDeliveryDate");
 
   return withUser(ctx.userId, async (tx) => {
-    let store: { id: string; name: string };
+    let store: { id: string; name: string; type: StoreType };
     if (input.storeId) {
-      const [s] = await tx.select({ id: stores.id, name: stores.name }).from(stores).where(eq(stores.id, input.storeId));
+      const [s] = await tx.select({ id: stores.id, name: stores.name, type: stores.type }).from(stores).where(eq(stores.id, input.storeId));
       if (!s) throw notFound("Toko");
       store = s;
     } else {
@@ -206,6 +208,8 @@ export async function createOrder(ctx: Ctx, input: OrderInput) {
       seen.add(i.productId);
     }
     const total = input.items.reduce((s, i) => s + i.qtyDus * byId.get(i.productId)!.price, 0);
+    // [v1.5] Checked after the items so their 12 / 13 errors keep priority.
+    if (input.paymentMethod === "bon" && store.type === "toko") throw new ApiError(CODES.BAD_PAYMENT_METHOD, TOKO_LUNAS_ONLY);
 
     const [order] = await tx
       .insert(orders)

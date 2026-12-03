@@ -157,6 +157,7 @@ const schemas: Record<string, Schema> = {
     area: str(),
     phone: nullable(str("Angka saja", { example: "081200001101" })),
     notes: nullable(str()),
+    type: enm(["toko", "agen"], "[v1.5] toko = hanya bayar lunas (cash); agen = boleh cash atau bon (tempo)"),
     outstandingRp: rp("Total bon belum lunas"),
     openBonCount: int("Jumlah bon belum lunas"),
     oldestBonDays: int("Umur bon tertua (hari)"),
@@ -305,6 +306,7 @@ const schemas: Record<string, Schema> = {
 
 const V13 = "**[v1.3]** Tambahan Full-Stack, menunggu persetujuan tim.\n\n";
 const V14 = "**[v1.4]** Tambahan Full-Stack, menunggu persetujuan tim.\n\n";
+const STORE_TYPE = enm(["toko", "agen"], "[v1.5] default toko");
 const ARCHIVED_Q = q("archived", { type: "boolean" }, "[v1.4] false = hanya aktif, true = hanya arsip, kosong = semua");
 
 const orderBody = obj(
@@ -485,15 +487,15 @@ const paths: Record<string, Record<string, unknown>> = {
       summary: "Daftar toko [v1.3]",
       description: V13,
       security: AUTH,
-      parameters: [q("search", str(), "Nama / area / kode"), q("hasBon", { type: "boolean" }, "true = hanya toko yang masih bon"), ARCHIVED_Q, ...PAGE],
+      parameters: [q("search", str(), "Nama / area / kode"), q("hasBon", { type: "boolean" }, "true = hanya toko yang masih bon"), ARCHIVED_Q, q("type", enm(["toko", "agen"]), "[v1.5] hanya tipe ini"), ...PAGE],
       responses: responses(paged(ref("Store")), "Data berhasil diambil.", ["12", "18"]),
     },
     post: {
       tags: ["Stores"],
       summary: "Tambah toko [v1.3]",
-      description: V13 + "Nomor telepon disimpan angka saja (`0812-0000-1101` → `081200001101`, `62…` → `0…`, 8–15 digit).",
+      description: V13 + "Nomor telepon disimpan angka saja (`0812-0000-1101` → `081200001101`, `62…` → `0…`, 8–15 digit).\n\n**[v1.5]** `type`: `toko` (default, hanya bayar lunas) atau `agen` (boleh bon/tempo). Nilai lain → 12.",
       security: AUTH,
-      requestBody: body(obj({ name: str(undefined, { maxLength: 100 }), area: str(), phone: str(), notes: str() }, ["name"]), { name: "Warung Barokah", area: "Gang Melati", phone: "0812-0000-1105" }),
+      requestBody: body(obj({ name: str(undefined, { maxLength: 100 }), area: str(), phone: str(), notes: str(), type: STORE_TYPE }, ["name"]), { name: "Warung Barokah", area: "Gang Melati", phone: "0812-0000-1105", type: "toko" }),
       responses: responses(ref("StoreDetail"), "Toko berhasil ditambahkan.", ["11", "12", "18", "21"], { json: true }),
     },
   },
@@ -501,11 +503,11 @@ const paths: Record<string, Record<string, unknown>> = {
     get: { tags: ["Stores"], summary: "Detail toko [v1.3]", description: V13, security: AUTH, parameters: [path("storeId", "ID toko")], responses: responses(ref("StoreDetail"), "Data berhasil diambil.", ["13", "18"]) },
     patch: {
       tags: ["Stores"],
-      summary: "Ubah / arsipkan toko [v1.3, v1.4]",
-      description: V13 + "Hanya field yang dikirim yang diubah; kirim `null` untuk mengosongkan phone / notes.\n\n**[v1.4]** `archived: true` menyembunyikan toko dari daftar aktif dan pilihan toko pesanan; bon dan riwayat tetap utuh.",
+      summary: "Ubah / arsipkan toko [v1.3, v1.4, v1.5]",
+      description: V13 + "Hanya field yang dikirim yang diubah; kirim `null` untuk mengosongkan phone / notes.\n\n**[v1.4]** `archived: true` menyembunyikan toko dari daftar aktif dan pilihan toko pesanan; bon dan riwayat tetap utuh.\n\n**[v1.5]** `type` mengubah tipe toko/agen. Agen → toko boleh walau masih ada bon: pesanan bon baru ditolak (15), bon lama tetap bisa dibayar.",
       security: AUTH,
       parameters: [path("storeId", "ID toko")],
-      requestBody: body(obj({ name: str(), area: str(), phone: nullable(str()), notes: nullable(str()), archived: bool("[v1.4]") }, []), { phone: null, area: "Pasar Baru" }),
+      requestBody: body(obj({ name: str(), area: str(), phone: nullable(str()), notes: nullable(str()), archived: bool("[v1.4]"), type: enm(["toko", "agen"], "[v1.5]") }, []), { phone: null, area: "Pasar Baru" }),
       responses: responses(ref("StoreDetail"), "Toko berhasil diperbarui.", ["11", "12", "13", "18", "21"], { json: true }),
     },
     delete: {
@@ -550,13 +552,13 @@ const paths: Record<string, Record<string, unknown>> = {
     post: {
       tags: ["Orders"],
       summary: "Catat pesanan",
-      description: "Harga per dus diambil dari produk. Stok belum berkurang (berkurang saat pengiriman). `cash` langsung lunas, `bon` dicatat sebagai bon.",
+      description: "Harga per dus diambil dari produk. Stok belum berkurang (berkurang saat pengiriman). `cash` langsung lunas, `bon` dicatat sebagai bon.\n\n**[v1.5]** Toko tipe `toko` hanya boleh `cash`; `bon` → 15. Nama pelanggan baru (lewat `customerName`) dibuat sebagai `toko`.",
       security: AUTH,
       requestBody: body(orderBody, {
         customerName: "Toko Madura Sejahtera",
         orderDate: "2026-11-16",
         scheduledDeliveryDate: "2026-11-18",
-        paymentMethod: "bon",
+        paymentMethod: "cash",
         items: [{ productId: "991eac57-fbb4-49ab-beb6-68f5811d3eb6", qtyDus: 10 }],
       }),
       responses: responses(ref("OrderCreated"), "Pesanan berhasil dicatat.", ["11", "12", "13", "15", "18"], { json: true }),

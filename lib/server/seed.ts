@@ -28,7 +28,7 @@ const OPENING = [60, 30, 45, 25, 80, 20, 18, 15];
 const STORES = [
   { name: "Toko Madura Pak Slamet", area: "Jl. Kenanga", phone: "0812-0000-1101" },
   { name: "Toko Madura Bu Siti", area: "Pasar Baru", phone: "0812-0000-1102" },
-  { name: "Agen Minuman Sumber Rejeki", area: "Jl. Raya Timur", phone: "0812-0000-1103" },
+  { name: "Agen Minuman Sumber Rejeki", area: "Jl. Raya Timur", phone: "0812-0000-1103", type: "agen" as const },
   { name: "Toko Madura H. Rofi'i", area: "Perumahan Griya", phone: "0812-0000-1104" },
   { name: "Warung Barokah", area: "Gang Melati" },
   { name: "Toko Madura Cak Mat", area: "Jl. Pahlawan", phone: "0812-0000-1106" },
@@ -64,7 +64,12 @@ export async function runSeed(opts: { ownerId: string; today?: Date; weeks?: num
     productIds.push(r.productId);
   }
   const storeIds: string[] = [];
-  for (const s of STORES) storeIds.push((await createStore(at(start, 7), s)).storeId);
+  const agen = new Set<string>();
+  for (const s of STORES) {
+    const { storeId, type } = await createStore(at(start, 7), s);
+    storeIds.push(storeId);
+    if (type === "agen") agen.add(storeId);
+  }
 
   let orderCount = 0;
   for (let d = start; d < todayStr; d = addDays(d, 1)) {
@@ -88,7 +93,9 @@ export async function runSeed(opts: { ownerId: string; today?: Date; weeks?: num
         if (rand() < 0.2) continue;
         const items = productIds.filter(() => rand() < 0.45).map((productId) => ({ productId, qtyDus: 2 + Math.floor(rand() * 7) }));
         if (!items.length) continue;
-        const paymentMethod = rand() < 0.55 ? "cash" : "bon";
+        // Draw for every store so the random sequence (and the rest of the demo) stays the same; toko pays lunas only.
+        const draw = rand() < 0.55 ? "cash" : "bon";
+        const paymentMethod = agen.has(storeId) ? draw : "cash";
         await createOrder(at(d, 11), { storeId, orderDate: d, scheduledDeliveryDate: delivery, paymentMethod, items });
         orderCount++;
       }
