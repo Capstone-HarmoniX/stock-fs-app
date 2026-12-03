@@ -28,6 +28,8 @@ export const userRole = pgEnum("user_role", ["owner", "staff"]);
 export const movementType = pgEnum("movement_type", ["initial", "in", "out", "delivery", "adjust"]);
 export const orderStatus = pgEnum("order_status", ["dipesan", "dikirim", "dibatalkan"]);
 export const paymentMethod = pgEnum("payment_method", ["cash", "bon"]);
+/** [v1.5] toko pays lunas only; agen may also take bon (tempo). */
+export const storeType = pgEnum("store_type", ["toko", "agen"]);
 export const auditEntity = pgEnum("audit_entity", ["category", "product", "store"]);
 export const auditAction = pgEnum("audit_action", ["create", "update"]);
 export const chatIntent = pgEnum("chat_intent", ["stok", "penjualan", "pembayaran", "lainnya"]);
@@ -112,6 +114,7 @@ export const stores = pgTable(
     area: text("area").notNull().default(""),
     phone: text("phone"),
     notes: text("notes"),
+    type: storeType("type").notNull().default("toko"),
     archived: boolean("archived").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

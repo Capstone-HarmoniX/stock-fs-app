@@ -22,6 +22,13 @@
       "when": 1796077747203,
       "tag": "0002_archive_and_order_reversal",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796320719809,
+      "tag": "0003_store_type",
+      "breakpoints": true
     }
   ]
 }

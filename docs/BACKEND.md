@@ -1,6 +1,6 @@
 # Backend — setup & architecture
 
-Implements [`API_CONTRACT.md`](./API_CONTRACT.md) (team contract v1.2 + v1.3 / v1.4 additions) on the schema in [`DB_SCHEMA.md`](./DB_SCHEMA.md).
+Implements [`API_CONTRACT.md`](./API_CONTRACT.md) (team contract v1.2 + v1.3 / v1.4 / v1.5 additions) on the schema in [`DB_SCHEMA.md`](./DB_SCHEMA.md).
 Stack: Next.js route handlers · Drizzle ORM · Postgres on Supabase · Supabase Auth (Bearer JWT).
 
 ## 1. First-time setup (Supabase)
@@ -64,6 +64,7 @@ lib/db/schema.ts           Drizzle tables, enums, views
 drizzle/0000_init.sql      generated tables
 drizzle/0001_*.sql         hand-written: triggers (audit, attribution, overpay guard, new-user profile), views, RLS
 drizzle/0002_*.sql         generated: archived flags, delivery reversal allowed in stock_movements_sign
+drizzle/0003_*.sql         generated: stores.type (toko / agen), existing stores become toko
 ```
 
 ## 6. Rules worth knowing
@@ -71,6 +72,7 @@ drizzle/0002_*.sql         generated: archived flags, delivery reversal allowed 
 - **Every write runs in one transaction** that starts with `set_config('app.user_id', …)`. DB triggers use it to fill `created_by` / `updated_by` and write `audit_log`, so endpoints can't forget.
 - **Stock**: a delivery locks the product rows (`FOR UPDATE`, in id order) and checks *all* items before writing. Two parallel deliveries can't both take the last stock; a test covers this.
 - **Undo, not erase**: reverting a delivery writes positive `delivery` movements with a note instead of deleting the original rows, so the stock history shows both. Hard deletes (products, stores) are only allowed when nothing references the row; otherwise the API answers 25 and the FE offers archive.
+- **Toko / agen** [v1.5]: a bon order for a `toko` is refused with 15 when it is created. Nothing else checks the type, so a store switched from agen to toko keeps its old bon payable (and a reopened old bon order stays bon).
 - **Money**: `payment_entries` has a DB trigger that rejects overpaying or paying a voided (cancelled) bill, as a backstop behind the API checks.
 - **RLS is on with no policies**: Supabase's auto REST API can't read or write the tables with the anon key. Only the server's DB connection can.
 - **AI service**: called only from the server with `X-API-Key`, with timeouts of 15 s (prediction) and 30 s (chat). Store names are sent as `TOKO-001`… and mapped back. Failures come back to the FE as code 19.

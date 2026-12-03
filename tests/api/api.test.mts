@@ -176,9 +176,10 @@ describe("stock", () => {
 
 describe("stores", () => {
   it("normalises phone numbers to digits and blocks duplicates", async () => {
-    let r = await call(stores.POST, { token, body: { name: "Toko Barokah", area: "Pasar", phone: "+62 812-0000-1101" } });
+    let r = await call(stores.POST, { token, body: { name: "Toko Barokah", area: "Pasar", phone: "+62 812-0000-1101", type: "agen" } });
     assert.equal(r.code, "00", r.message);
     assert.equal(r.data.phone, "081200001101");
+    assert.equal(r.data.type, "agen");
     assert.match(r.data.code, /^TOKO-\d{3}$/);
     ids.barokah = r.data.storeId;
     r = await call(stores.POST, { token, body: { name: "toko barokah" } });
@@ -209,6 +210,15 @@ describe("orders, delivery & payments", () => {
   });
 
   it("records a bon order for a new customer (store created by name)", async () => {
+    // [v1.5] A store created by name is a toko, and a toko pays lunas only.
+    const refused = await call(orders.POST, {
+      token,
+      body: { customerName: "Toko Madura Sejahtera", orderDate: "2026-11-16", paymentMethod: "bon", items: [{ productId: ids.water, qtyDus: 10 }] },
+    });
+    assert.deepEqual([refused.status, refused.code, refused.message], [400, "15", "Pelanggan toko hanya bisa bayar lunas (cash). Bon/tempo hanya untuk agen."]);
+    assert.equal((await call(stores.GET, { token, query: { search: "sejahtera" } })).data.total, 0, "refused order must not leave the store behind");
+    assert.equal((await call(stores.POST, { token, body: { name: "Toko Madura Sejahtera", type: "agen" } })).code, "00");
+
     const r = await call(orders.POST, {
       token,
       body: { customerName: "Toko Madura Sejahtera", orderDate: "2026-11-16", scheduledDeliveryDate: "2026-11-18", paymentMethod: "bon", items: [{ productId: ids.water, qtyDus: 10 }] },
@@ -484,6 +494,49 @@ describe("v1.4: archive, delete, order edits", () => {
 
     assert.equal((await call(reopen.POST, { token, params: { orderId: ids.revertOrder } })).code, "22");
     assert.equal((await call(reopen.POST, { token, params: { orderId: ids.bonOrder } })).code, "20");
+  });
+});
+
+describe("v1.5: toko / agen", () => {
+  it("defaults to toko, validates the type and filters by it", async () => {
+    let r = await call(stores.POST, { token, body: { name: "Toko Lunas Jaya" } });
+    assert.deepEqual([r.code, r.data.type], ["00", "toko"]);
+    ids.lunasJaya = r.data.storeId;
+    r = await call(stores.POST, { token, body: { name: "Toko Salah Tipe", type: "grosir" } });
+    assert.deepEqual([r.status, r.code], [400, "12"]);
+    r = await call(store.GET, { token, params: { storeId: ids.lunasJaya } });
+    assert.equal(r.data.type, "toko");
+
+    const agen = await call(stores.GET, { token, query: { type: "agen", limit: 100 } });
+    assert.ok(agen.data.items.length > 0 && agen.data.items.every((s: { type: string }) => s.type === "agen"));
+    const toko = await call(stores.GET, { token, query: { type: "toko", limit: 100 } });
+    assert.ok(toko.data.items.some((s: { storeId: string }) => s.storeId === ids.lunasJaya));
+    assert.ok(toko.data.items.every((s: { type: string }) => s.type === "toko"));
+    assert.equal((await call(stores.GET, { token, query: { type: "grosir" } })).code, "12");
+  });
+
+  it("a toko can order cash but not bon", async () => {
+    const body = { storeId: ids.lunasJaya, orderDate: "2026-11-24", items: [{ productId: ids.water, qtyDus: 1 }] };
+    const bon = await call(orders.POST, { token, body: { ...body, paymentMethod: "bon" } });
+    assert.deepEqual([bon.status, bon.code], [400, "15"]);
+    const cash = await call(orders.POST, { token, body: { ...body, paymentMethod: "cash" } });
+    assert.deepEqual([cash.code, cash.data.paymentStatus], ["00", "lunas"]);
+  });
+
+  it("agen → toko blocks new bon but keeps the old bon payable", async () => {
+    const c = await call(stores.POST, { token, body: { name: "Agen Tempo Makmur", type: "agen" } });
+    const storeId = c.data.storeId;
+    const old = await call(orders.POST, { token, body: { storeId, orderDate: "2026-11-24", paymentMethod: "bon", items: [{ productId: ids.water, qtyDus: 1 }] } });
+    assert.deepEqual([old.code, old.data.paymentStatus], ["00", "bon"]);
+
+    const p = await call(store.PATCH, { token, params: { storeId }, body: { type: "toko" } });
+    assert.deepEqual([p.code, p.data.type, p.data.openBonCount], ["00", "toko", 1]);
+    assert.equal((await call(store.PATCH, { token, params: { storeId }, body: { type: null } })).code, "11");
+
+    const next = await call(orders.POST, { token, body: { storeId, orderDate: "2026-11-25", paymentMethod: "bon", items: [{ productId: ids.water, qtyDus: 1 }] } });
+    assert.equal(next.code, "15");
+    const pay = await call(payFull.PATCH, { token, params: { orderId: old.data.orderId }, body: { paymentStatus: "lunas" } });
+    assert.deepEqual([pay.code, pay.data.paymentStatus], ["00", "lunas"]);
   });
 });
 
