@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -27,6 +28,8 @@ export const userRole = pgEnum("user_role", ["owner", "staff"]);
 export const movementType = pgEnum("movement_type", ["initial", "in", "out", "delivery", "adjust"]);
 export const orderStatus = pgEnum("order_status", ["dipesan", "dikirim", "dibatalkan"]);
 export const paymentMethod = pgEnum("payment_method", ["cash", "bon"]);
+/** [v1.5] toko pays lunas only; agen may also take bon (tempo). */
+export const storeType = pgEnum("store_type", ["toko", "agen"]);
 export const auditEntity = pgEnum("audit_entity", ["category", "product", "store"]);
 export const auditAction = pgEnum("audit_action", ["create", "update"]);
 export const chatIntent = pgEnum("chat_intent", ["stok", "penjualan", "pembayaran", "lainnya"]);
@@ -87,6 +90,7 @@ export const products = pgTable(
     categoryId: uuid("category_id").notNull().references(() => categories.id, { onDelete: "restrict" }),
     pricePerDusRp: integer("price_per_dus_rp").notNull(),
     minStockDus: integer("min_stock_dus").notNull().default(0),
+    archived: boolean("archived").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     createdBy: userRef("created_by"),
@@ -110,6 +114,8 @@ export const stores = pgTable(
     area: text("area").notNull().default(""),
     phone: text("phone"),
     notes: text("notes"),
+    type: storeType("type").notNull().default("toko"),
+    archived: boolean("archived").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     createdBy: userRef("created_by"),
@@ -192,7 +198,7 @@ export const stockMovements = pgTable(
         WHEN 'initial' THEN ${t.qtyDus} > 0
         WHEN 'in' THEN ${t.qtyDus} > 0
         WHEN 'out' THEN ${t.qtyDus} < 0
-        WHEN 'delivery' THEN ${t.qtyDus} < 0
+        WHEN 'delivery' THEN ${t.qtyDus} < 0 OR (${t.qtyDus} > 0 AND ${t.note} IS NOT NULL)
         ELSE ${t.qtyDus} <> 0 END`,
     ),
     check("stock_movements_delivery_has_order", sql`(${t.type} = 'delivery') = (${t.orderId} IS NOT NULL)`),

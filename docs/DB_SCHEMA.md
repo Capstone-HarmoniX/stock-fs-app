@@ -1,6 +1,6 @@
 # BYN Stock — Database Table Design (DRAFT v3)
 
-Status: **draft v3.1 (2026-11-27: products have no size / units per dus), synced with** [`API_CONTRACT.md`](./API_CONTRACT.md) v1.3 (team contract v1.2 + Full-Stack additions).
+Status: **draft v3.3 (2026-12-04: store type toko / agen), synced with** [`API_CONTRACT.md`](./API_CONTRACT.md) v1.5 (team contract v1.2 + Full-Stack additions).
 Postgres on Supabase, defined in Drizzle (`lib/db/schema.ts`), migrations by `drizzle-kit` in `drizzle/`.
 
 ---
@@ -46,6 +46,7 @@ erDiagram
 | `movement_type` | `initial`, `in`, `out`, `delivery`, `adjust` | `source`; `type` = `in` if qty > 0 else `out` |
 | `order_status` | `dipesan`, `dikirim`, `dibatalkan` | `status` |
 | `payment_method` | `cash`, `bon` | `paymentMethod` |
+| `store_type` | `toko`, `agen` | store `type` [v1.5] |
 | `audit_entity` | `category`, `product`, `store` | |
 | `audit_action` | `create`, `update` | |
 | `chat_intent` | `stok`, `penjualan`, `pembayaran`, `lainnya` | `intent` |
@@ -92,10 +93,13 @@ Login (3.1): `username` → `auth.users.email` via this table → Supabase `sign
 | `category_id` | uuid | no | | FK → `categories` RESTRICT |
 | `price_per_dus_rp` | integer | no | | `CHECK (> 0)` |
 | `min_stock_dus` | integer | no | `0` | `CHECK (>= 0)` |
+| `archived` | boolean | no | `false` | [v1.4] hidden from active lists and order pickers |
 | `created_at` / `updated_at` | timestamptz | no | `now()` | |
 | + attribution | | | | |
 
 Indexes: `UNIQUE (lower(btrim(name)))` → code 21; `(category_id)`. The size is written in the name ("Teh Gelas Melati 180 ml"), as in team contract v1.2.
+
+[v1.4] A product can be deleted only if no `order_items` row references it; its movements are deleted with it (the one exception to the append-only ledger, allowed because nothing else depends on them). Otherwise it is archived.
 
 ### 4.4 `stock_movements` (append-only ledger)
 
@@ -111,7 +115,8 @@ Indexes: `UNIQUE (lower(btrim(name)))` → code 21; `(category_id)`. The size is
 | `created_at` | timestamptz | no | `now()` | |
 
 Checks:
-- `initial`, `in` → `qty_dus > 0`; `out`, `delivery` → `qty_dus < 0`; `adjust` → `qty_dus <> 0`
+- `initial`, `in` → `qty_dus > 0`; `out` → `qty_dus < 0`; `adjust` → `qty_dus <> 0`
+- `delivery` → `qty_dus < 0`, or `qty_dus > 0` with a `note` [v1.4]: the reversal written when a delivery is undone (`Pengiriman dibatalkan`)
 - `(type = 'delivery') = (order_id IS NOT NULL)`
 
 Indexes: `(product_id, created_at DESC)`, `(order_id)`, `(type, created_at)`.
@@ -127,6 +132,8 @@ Stock never goes below 0: `out` / `delivery` / `adjust` lock the product row (`F
 | `area` | text | no | `''` | |
 | `phone` | text | yes | | `CHECK (phone ~ '^[0-9]{8,15}$')` |
 | `notes` | text | yes | | |
+| `type` | `store_type` | no | `'toko'` | [v1.5] `toko` pays lunas only; `agen` may also take bon (tempo). Enforced by the API when an order is created |
+| `archived` | boolean | no | `false` | [v1.4] hidden from active lists and the order store picker; deletable only with no orders and no payments |
 | `created_at` / `updated_at` | timestamptz | no | `now()` | |
 | + attribution | | | | |
 
@@ -256,7 +263,7 @@ Plain views; data volume is small.
 | 3.5 Barang keluar | lock product → check stock → `stock_movements(out, −qty)` |
 | S1 Hitung ulang | lock product → `stock_movements(adjust, counted − current)` |
 | C2/C3, T3/T4 | `categories` / `stores` insert/update; audit |
-| 3.7 Catat pesanan | `stores` (if new name) → `orders(dipesan)` → `order_items` (price copied) → `payments` → `payment_entries` (full) if cash |
+| 3.7 Catat pesanan | `stores` (if new name, as `toko`) → `orders(dipesan)` → `order_items` (price copied) → `payments` → `payment_entries` (full) if cash |
 | O2 Batal | `orders` → `dibatalkan`, `cancelled_*`; `payments.voided_at` |
 | 3.9 Kirim | lock products `FOR UPDATE` (by id) → check all → `stock_movements(delivery, −qty)` each → `orders` → `dikirim`, `delivered_*` |
 | 3.10 Lunasi | lock payment → `payment_entries(remaining)` |
@@ -288,3 +295,4 @@ Plain views; data volume is small.
 |---|---|
 | 2026-11-25 | Unique product per name; categories table; phone digits only; audit log; seed script |
 | 2026-11-25 | Follow team contract v1.2: payment method at order (D1); keep stores, accept `customerName` (D2); full + partial bon payments (D3); `stock/out` + recount (D4); `order_date` + `scheduled_delivery_date` + `delivered_date` (D5); `dibatalkan` status (D6); no `size` / `units_per_dus` columns, size goes in the name (D7, revised 2026-11-27 to match the simplified FE product form); dashboard returns v1.2 + app fields (D8) |
+| 2026-12-04 | [v1.5] `stores.type` (`toko` / `agen`, default `toko`). Bon (tempo) only for agen; checked when an order is created, not by a DB constraint, so bon recorded before a store became toko stays valid and payable. Migration `0003` sets every existing store to `toko` |

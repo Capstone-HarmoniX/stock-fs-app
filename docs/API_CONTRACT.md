@@ -3,10 +3,13 @@
 | Item | Value |
 |---|---|
 | Based on | Team contract `API_Contract_A26-CS018_v1.2` (A26-CS018) |
-| This revision | **v1.3 draft (Full-Stack)** — 2026-11-25 |
+| This revision | **v1.5 draft (Full-Stack)** — 2026-12-04 |
 | Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
-| Implementation | All endpoints below are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
-| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** are Full-Stack proposals, need team approval |
+| Implementation | All endpoints below, including [v1.4] and [v1.5], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
+| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** / **[v1.5]** are Full-Stack proposals, need team approval |
+| Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
+| Implementation | All endpoints below, including [v1.4], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
+| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** are Full-Stack proposals, need team approval |
 
 Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **optional request fields** or **extra response fields**, so any client written against v1.2 keeps working.
 
@@ -37,7 +40,7 @@ Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **o
 | 12 | Format `[nama_field]` tidak valid | 400 |
 | 13 | Data tidak ditemukan | 404 |
 | 14 | Stok tidak mencukupi | 409 |
-| 15 | Metode pembayaran tidak valid (cash / bon) | 400 |
+| 15 | Metode pembayaran tidak valid (cash / bon); **[v1.5]** also `bon` for a store of type `toko` | 400 |
 | 16 | Pesanan sudah lunas | 409 |
 | 17 | Username atau password salah | 401 |
 | 18 | Token tidak valid atau kedaluwarsa | 401 |
@@ -48,6 +51,7 @@ Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **o
 | **22** [v1.3] | Pesanan sudah dibatalkan | 409 |
 | **23** [v1.3] | Hasil hitung sama dengan stok tercatat | 400 |
 | **24** [v1.3] | Jumlah bayar melebihi sisa bon | 400 |
+| **25** [v1.4] | Data punya riwayat, tidak bisa dihapus (arsipkan saja) | 409 |
 
 AI service codes 14/15 are mapped to **19** (v1.2). AI code 13 (history too short) is handled per product, see 3.13.
 
@@ -141,11 +145,11 @@ Request:
 
 | Field | Type | Req | Notes |
 |---|---|---|---|
-| customerName | string(100) | * | store name. Matched case-insensitively; unknown name creates the store |
+| customerName | string(100) | * | store name. Matched case-insensitively; unknown name creates the store (**[v1.5]** as `toko`) |
 | **+** storeId | string(36) | | if sent, used instead of `customerName` (which may then be empty) |
 | orderDate | string(10) | * | default today if omitted [v1.3 relaxes required] |
 | **+** scheduledDeliveryDate | string(10) | | planned delivery (Wed/Fri), ≥ `orderDate` |
-| paymentMethod | string(10) | * | `cash` or `bon`, else **15** (empty → **11**) |
+| paymentMethod | string(10) | * | `cash` or `bon`, else **15** (empty → **11**). **[v1.5]** `bon` only for an `agen`; a `toko` → **15** |
 | items[] | array | * | ≥ 1 item, no duplicate `productId` (→ 12) |
 | items[].productId | string(36) | * | must exist (→ 13) |
 | items[].qtyDus | integer | * | > 0 |
@@ -261,6 +265,50 @@ Query: `sessionId`, `page`, `limit`. Oldest first within a session.
 
 Logout: FE drops the tokens (stateless Bearer); optional `POST /auth/logout` revokes the refresh token.
 
+### 4.1 Archive, delete, and order edits [v1.4]
+
+These back FE actions that already exist on demo data: archive/delete for products and stores, and editing or reverting an order's status. Decisions below follow the FE's current behaviour; flag anything you'd rather do differently.
+
+| # | Endpoint | Purpose / body | Return | Codes |
+|---|---|---|---|---|
+| P3 | `PATCH /products/{productId}` (extend P2) | optional `archived` boolean; `true` hides the product from the active stock list and order pickers, stock + history stay intact | product as in P1 + `archived` | 00, 12, 13, 21 |
+| P4 | `GET /products` (extend 3.2) | optional query `archived` (`false` default = active only, `true` = archived only, omit = all); add `archived` to each item | as 3.2 + `archived` | 00, 12, 18 |
+| P5 | `DELETE /products/{productId}` | permanent delete, only if the product has **never been in any order**; removes its stock movements too | `{ productId }` | 00, 13, 18, **25** |
+| T5 | `PATCH /stores/{storeId}` (extend T4) | optional `archived` boolean; hides from active list + order store picker | store as in T1 + `archived` | 00, 12, 13, 21 |
+| T6 | `GET /stores` (extend T1) | optional query `archived` (same rule as P4); add `archived` to each item | as T1 + `archived` | 00, 12, 18 |
+| T7 | `DELETE /stores/{storeId}` | permanent delete, only if the store has **no orders and no payments** | `{ storeId }` | 00, 13, 18, **25** |
+| O4 | `PATCH /orders/{orderId}` | edit a pending order (only `status === "dipesan"`): `scheduledDeliveryDate?` (`null` clears it), `items[]?` (replaces the whole list; ≥1, no duplicate `productId`, `qtyDus > 0`). **Price rule:** an item already on the order keeps its original `pricePerDusRp`; a new item uses the product's current price. **Bill:** `amountRp` follows the new total; a cash order stays paid in full; a bon whose new total is below what's already paid → **24** | order as in O1 | 00, 11, 12, 13, 18, 20, 22, 24 |
+| O5 | `POST /orders/{orderId}/revert-delivery` | undo a delivery (only `status === "dikirim"`): reverse the `delivery` movements (record as `delivery` movements with positive qty + note `Pengiriman dibatalkan`, so history stays auditable), clear `deliveredDate`, set `status = dipesan`. The bill is **not** touched (see notes). `dipesan` → 20, `dibatalkan` → 22 | `{ orderId, status: "dipesan", stockAfter[] }` | 00, 13, 18, 20, 22 |
+| O6 | `POST /orders/{orderId}/reopen` | reopen a cancelled order (only `status === "dibatalkan"`): set `status = dipesan`, no stock change; the bill voided by O2 is active again. `dipesan` → 22, `dikirim` → 20 | `{ orderId, status: "dipesan" }` | 00, 13, 18, 20, 22 |
+
+Notes:
+- Delete (P5, T7) is blocked with **25** when history exists; the FE then offers archive instead.
+- O5 is the one touching stock and payment together, so it must run in one transaction. If that's too costly, say so and the FE will drop it.
+
+Backend decisions (implemented):
+- **`archived` filter (P4, T6):** `false` = active only, `true` = archived only, **omitted = all**. So a v1.2 client sees archived items too; the FE stock and customer pages need both counts anyway. Pass `archived=false` for order pickers.
+- **O5 keeps the bill.** In the FE demo model the bill is created at delivery, so reverting removes it. In the API the bill is created with the order (3.7, cash/bon chosen there) and delivery never touches it, so undoing a delivery leaves the bill and any payments as they are. Stock + order status still change in one transaction.
+- **O6 un-voids the bill** that O2 voided, so a reopened bon shows up in `/receivables` again and can be paid.
+- **Error codes for a wrong status:** there's no "not delivered" / "not cancelled" code, so O5 and O6 reuse 20 / 22 with a message that names the actual state.
+- **DB:** `products.archived` and `stores.archived` (boolean, default false), and the `stock_movements_sign` check now allows a positive `delivery` row when it has a note (migration `0002`).
+
+### 4.2 Store type: toko / agen [v1.5]
+
+Customers are split into two types. A **toko** pays lunas only (cash). An **agen** may also take **bon** (tempo: the existing bon flow, partial payments, no due date).
+
+| # | Endpoint | Purpose / body | Return | Codes |
+|---|---|---|---|---|
+| T8 | `POST /stores`, `PATCH /stores/{storeId}` (extend T3 / T4) | optional `type`: `toko` (default on create) or `agen`; other values → 12, `null` on PATCH → 11 | store as in T1 + `type` | 00, 11, 12, 13, 21 |
+| T9 | `GET /stores`, `GET /stores/{storeId}` (extend T1 / T2) | optional query `type` (`toko` \| `agen`, omit = all); add `type` to each store | as T1 / T2 + `type` | 00, 12, 13, 18 |
+| O7 | `POST /orders` (extend 3.7) | `paymentMethod: "bon"` for a `toko` → **15** "Pelanggan toko hanya bisa bayar lunas (cash). Bon/tempo hanya untuk agen." Checked after the items, so 12 / 13 for items come first. An unknown `customerName` creates a `toko`, so its first order must be `cash` (or create it as `agen` with T3 first) | as 3.7 | 00, 11, 12, 13, 15, 18, 99 |
+
+Backend decisions (implemented):
+- **Existing stores become `toko`** (migration `0003`, column default). Their existing bon is not touched: it stays in `/receivables` and can be paid with B1 / B2 / 3.10 as before. Only **new** bon orders are refused.
+- **agen → toko is allowed while bon is open**, for the same reason; the type only gates new bon orders. Reopening (O6) an old cancelled bon order also keeps it bon.
+- **Reuses code 15** (wrong payment method) instead of adding a new code.
+- `code` stays `TOKO-xxx` for both types (it is only the anonymous id sent to the AI service).
+- FE: store form needs a toko / agen picker; the new-order form shows **Bon** only when the picked store is an `agen`; customer list can filter by type.
+
 ---
 
 ## 5. FE coverage — every current action has an endpoint
@@ -273,6 +321,8 @@ Logout: FE drops the tokens (stateless Bearer); optional `POST /auth/logout` rev
 | Stock list (`/stok`) | 3.2, C1 |
 | `addProduct` | 3.3 |
 | `updateProduct` | P2 |
+| Arsip / aktifkan produk, filter arsip (`/stok`, `/stok/[id]`) | P3, P4 |
+| Hapus produk (tanpa riwayat pesanan) | P5 |
 | Product page (`/stok/[id]`) | P1, 3.6 `?productId=` |
 | `addStockIn` | 3.4 |
 | `adjustStock` (recount) | S1 |
@@ -282,12 +332,16 @@ Logout: FE drops the tokens (stateless Bearer); optional `POST /auth/logout` rev
 | `createOrder` + new-order drawer | 3.7 (cash/bon choice **moves here**), T1 for the store picker |
 | `addStore` (inline in drawer) | T3, or implicitly via 3.7 `customerName` |
 | `cancelOrder` | O2 |
+| Ubah pesanan belum dikirim | O4 |
+| Urungkan kirim (terkirim → belum dikirim) | O5 |
+| Buka kembali pesanan batal | O6 |
 | Delivery (`/pengiriman`) | 3.8 `?status=dipesan&sort=scheduledDeliveryDate`, O3 |
 | `deliverOrder` | 3.9 (no payment method any more; it was chosen in 3.7) |
 | `recordPayment` (pay one bon, part or full) | B1, or 3.10 for "Lunasi" |
 | Bon list (`/bon`) | B3 |
 | Store page (`/toko/[id]`) | T2, 3.8 `?storeId=`, 3.11 `?storeId=` |
 | `recordStorePayment` | B2 |
+| Arsip / aktifkan / hapus toko, filter arsip (`/pelanggan`, `/toko/[id]`) | T5, T6, T7 |
 | Assistant (`/asisten`) | 3.14, 3.15 |
 | `resetDemo` | D1 |
 
@@ -310,3 +364,5 @@ Logout: FE drops the tokens (stateless Bearer); optional `POST /auth/logout` rev
 5. AI 4.2 code 13 handled per product (`insufficientHistory[]`) rather than failing 3.13.
 6. Token lifetime follows Supabase (3600 s + refresh) instead of the 86400 in the sample.
 7. Doc fixes: history table says 1.0.0 for a v1.2 file; samples use `P001` while IDs are UUID; §4.2 uses code 12 for HTTP 415.
+8. **[v1.4]** Archive/delete for products and stores (P3–P5, T5–T7) and order edit/revert/reopen (O4–O6), plus code **25**. Delete only when there's no history, otherwise archive. Order edit keeps existing lines' original price. Revert-delivery restores stock in one transaction and leaves the bill alone (it belongs to the order, not the delivery).
+9. **[v1.5]** Store type `toko` / `agen` (4.2): toko pays lunas only, agen may take bon (tempo). Existing stores become toko and keep their open bon.

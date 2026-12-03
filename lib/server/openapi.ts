@@ -49,6 +49,7 @@ const ERRORS: Record<string, { http: number; message: string }> = {
   "22": { http: 409, message: "Pesanan sudah dibatalkan." },
   "23": { http: 400, message: "Hasil hitung sama dengan stok tercatat, tidak ada yang diubah." },
   "24": { http: 400, message: "Jumlah bayar melebihi sisa bon." },
+  "25": { http: 409, message: "Data punya riwayat, tidak bisa dihapus (arsipkan saja)." },
   "99": { http: 500, message: "Kesalahan internal server." },
 };
 
@@ -128,6 +129,7 @@ const schemas: Record<string, Schema> = {
     reservedDus: int("[v1.3] Dus di pesanan yang belum dikirim"),
     availableDus: int("[v1.3] stockDus − reservedDus (bisa negatif)"),
     stockStatus: enm(["aman", "menipis", "habis"], "[v1.3] aman ≥ minimum, menipis < minimum, habis = 0"),
+    archived: bool("[v1.4] true = diarsipkan (disembunyikan dari daftar aktif dan pilihan pesanan)"),
   }),
   ProductDetail: {
     allOf: [ref("Product"), obj({ createdAt: dateTime(), updatedAt: dateTime(), createdBy: ref("UserRef"), updatedBy: ref("UserRef") })],
@@ -155,9 +157,11 @@ const schemas: Record<string, Schema> = {
     area: str(),
     phone: nullable(str("Angka saja", { example: "081200001101" })),
     notes: nullable(str()),
+    type: enm(["toko", "agen"], "[v1.5] toko = hanya bayar lunas (cash); agen = boleh cash atau bon (tempo)"),
     outstandingRp: rp("Total bon belum lunas"),
     openBonCount: int("Jumlah bon belum lunas"),
     oldestBonDays: int("Umur bon tertua (hari)"),
+    archived: bool("[v1.4] true = diarsipkan (disembunyikan dari daftar aktif dan pilihan toko pesanan)"),
   }),
   StoreDetail: { allOf: [ref("Store"), obj({ createdAt: dateTime() })] },
   OrderItem: obj({
@@ -301,6 +305,9 @@ const schemas: Record<string, Schema> = {
 /* ---------------------------------------------------------------- paths */
 
 const V13 = "**[v1.3]** Tambahan Full-Stack, menunggu persetujuan tim.\n\n";
+const V14 = "**[v1.4]** Tambahan Full-Stack, menunggu persetujuan tim.\n\n";
+const STORE_TYPE = enm(["toko", "agen"], "[v1.5] default toko");
+const ARCHIVED_Q = q("archived", { type: "boolean" }, "[v1.4] false = hanya aktif, true = hanya arsip, kosong = semua");
 
 const orderBody = obj(
   {
@@ -372,6 +379,7 @@ const paths: Record<string, Record<string, unknown>> = {
         ...PAGE,
         q("categoryId", uuid(), "[v1.3] Filter ID kategori"),
         q("lowStock", { type: "boolean" }, "[v1.3] true = hanya di bawah minimum"),
+        ARCHIVED_Q,
       ],
       responses: responses(paged(ref("Product")), "Data berhasil diambil.", ["12", "18"]),
     },
@@ -400,15 +408,32 @@ const paths: Record<string, Record<string, unknown>> = {
     get: { tags: ["Products"], summary: "Detail produk [v1.3]", description: V13, security: AUTH, parameters: [path("productId", "ID produk")], responses: responses(ref("ProductDetail"), "Data berhasil diambil.", ["13", "18"]) },
     patch: {
       tags: ["Products"],
-      summary: "Ubah produk [v1.3]",
-      description: V13 + "Hanya field yang dikirim yang diubah. Stok diubah lewat /stock/*. Harga baru tidak mengubah pesanan lama.",
+      summary: "Ubah / arsipkan produk [v1.3, v1.4]",
+      description: V13 + "Hanya field yang dikirim yang diubah. Stok diubah lewat /stock/*. Harga baru tidak mengubah pesanan lama.\n\n**[v1.4]** `archived: true` menyembunyikan produk dari daftar stok aktif dan pilihan pesanan; stok dan riwayat tetap utuh. `false` mengaktifkan lagi.",
       security: AUTH,
       parameters: [path("productId", "ID produk")],
       requestBody: body(
-        obj({ name: str(undefined, { maxLength: 100 }), category: str(undefined, { maxLength: 50 }), pricePerDusRp: int(undefined, { minimum: 1 }), minStockDus: int(undefined, { minimum: 0 }) }, []),
+        obj(
+          {
+            name: str(undefined, { maxLength: 100 }),
+            category: str(undefined, { maxLength: 50 }),
+            pricePerDusRp: int(undefined, { minimum: 1 }),
+            minStockDus: int(undefined, { minimum: 0 }),
+            archived: bool("[v1.4]"),
+          },
+          [],
+        ),
         { pricePerDusRp: 32000 },
       ),
       responses: responses(ref("ProductDetail"), "Produk berhasil diperbarui.", ["11", "12", "13", "18", "21"], { json: true }),
+    },
+    delete: {
+      tags: ["Products"],
+      summary: "Hapus produk [v1.4]",
+      description: V14 + "Hapus permanen, hanya jika produk **belum pernah masuk pesanan**; riwayat stoknya ikut terhapus. Jika sudah punya riwayat pesanan → 25, arsipkan saja.",
+      security: AUTH,
+      parameters: [path("productId", "ID produk")],
+      responses: responses(obj({ productId: uuid() }), "Produk berhasil dihapus.", ["13", "18", "25"]),
     },
   },
   "/stock/in": {
@@ -462,15 +487,15 @@ const paths: Record<string, Record<string, unknown>> = {
       summary: "Daftar toko [v1.3]",
       description: V13,
       security: AUTH,
-      parameters: [q("search", str(), "Nama / area / kode"), q("hasBon", { type: "boolean" }, "true = hanya toko yang masih bon"), ...PAGE],
+      parameters: [q("search", str(), "Nama / area / kode"), q("hasBon", { type: "boolean" }, "true = hanya toko yang masih bon"), ARCHIVED_Q, q("type", enm(["toko", "agen"]), "[v1.5] hanya tipe ini"), ...PAGE],
       responses: responses(paged(ref("Store")), "Data berhasil diambil.", ["12", "18"]),
     },
     post: {
       tags: ["Stores"],
       summary: "Tambah toko [v1.3]",
-      description: V13 + "Nomor telepon disimpan angka saja (`0812-0000-1101` → `081200001101`, `62…` → `0…`, 8–15 digit).",
+      description: V13 + "Nomor telepon disimpan angka saja (`0812-0000-1101` → `081200001101`, `62…` → `0…`, 8–15 digit).\n\n**[v1.5]** `type`: `toko` (default, hanya bayar lunas) atau `agen` (boleh bon/tempo). Nilai lain → 12.",
       security: AUTH,
-      requestBody: body(obj({ name: str(undefined, { maxLength: 100 }), area: str(), phone: str(), notes: str() }, ["name"]), { name: "Warung Barokah", area: "Gang Melati", phone: "0812-0000-1105" }),
+      requestBody: body(obj({ name: str(undefined, { maxLength: 100 }), area: str(), phone: str(), notes: str(), type: STORE_TYPE }, ["name"]), { name: "Warung Barokah", area: "Gang Melati", phone: "0812-0000-1105", type: "toko" }),
       responses: responses(ref("StoreDetail"), "Toko berhasil ditambahkan.", ["11", "12", "18", "21"], { json: true }),
     },
   },
@@ -478,12 +503,20 @@ const paths: Record<string, Record<string, unknown>> = {
     get: { tags: ["Stores"], summary: "Detail toko [v1.3]", description: V13, security: AUTH, parameters: [path("storeId", "ID toko")], responses: responses(ref("StoreDetail"), "Data berhasil diambil.", ["13", "18"]) },
     patch: {
       tags: ["Stores"],
-      summary: "Ubah toko [v1.3]",
-      description: V13 + "Hanya field yang dikirim yang diubah; kirim `null` untuk mengosongkan phone / notes.",
+      summary: "Ubah / arsipkan toko [v1.3, v1.4, v1.5]",
+      description: V13 + "Hanya field yang dikirim yang diubah; kirim `null` untuk mengosongkan phone / notes.\n\n**[v1.4]** `archived: true` menyembunyikan toko dari daftar aktif dan pilihan toko pesanan; bon dan riwayat tetap utuh.\n\n**[v1.5]** `type` mengubah tipe toko/agen. Agen → toko boleh walau masih ada bon: pesanan bon baru ditolak (15), bon lama tetap bisa dibayar.",
       security: AUTH,
       parameters: [path("storeId", "ID toko")],
-      requestBody: body(obj({ name: str(), area: str(), phone: nullable(str()), notes: nullable(str()) }, []), { phone: null, area: "Pasar Baru" }),
+      requestBody: body(obj({ name: str(), area: str(), phone: nullable(str()), notes: nullable(str()), archived: bool("[v1.4]"), type: enm(["toko", "agen"], "[v1.5]") }, []), { phone: null, area: "Pasar Baru" }),
       responses: responses(ref("StoreDetail"), "Toko berhasil diperbarui.", ["11", "12", "13", "18", "21"], { json: true }),
+    },
+    delete: {
+      tags: ["Stores"],
+      summary: "Hapus toko [v1.4]",
+      description: V14 + "Hapus permanen, hanya jika toko **belum punya pesanan maupun pembayaran**. Jika punya riwayat → 25, arsipkan saja.",
+      security: AUTH,
+      parameters: [path("storeId", "ID toko")],
+      responses: responses(obj({ storeId: uuid() }), "Toko berhasil dihapus.", ["13", "18", "25"]),
     },
   },
   "/stores/{storeId}/payments": {
@@ -519,13 +552,13 @@ const paths: Record<string, Record<string, unknown>> = {
     post: {
       tags: ["Orders"],
       summary: "Catat pesanan",
-      description: "Harga per dus diambil dari produk. Stok belum berkurang (berkurang saat pengiriman). `cash` langsung lunas, `bon` dicatat sebagai bon.",
+      description: "Harga per dus diambil dari produk. Stok belum berkurang (berkurang saat pengiriman). `cash` langsung lunas, `bon` dicatat sebagai bon.\n\n**[v1.5]** Toko tipe `toko` hanya boleh `cash`; `bon` → 15. Nama pelanggan baru (lewat `customerName`) dibuat sebagai `toko`.",
       security: AUTH,
       requestBody: body(orderBody, {
         customerName: "Toko Madura Sejahtera",
         orderDate: "2026-11-16",
         scheduledDeliveryDate: "2026-11-18",
-        paymentMethod: "bon",
+        paymentMethod: "cash",
         items: [{ productId: "991eac57-fbb4-49ab-beb6-68f5811d3eb6", qtyDus: 10 }],
       }),
       responses: responses(ref("OrderCreated"), "Pesanan berhasil dicatat.", ["11", "12", "13", "15", "18"], { json: true }),
@@ -533,6 +566,46 @@ const paths: Record<string, Record<string, unknown>> = {
   },
   "/orders/{orderId}": {
     get: { tags: ["Orders"], summary: "Detail pesanan [v1.3]", description: V13, security: AUTH, parameters: [path("orderId", "ID pesanan")], responses: responses(ref("OrderDetail"), "Data berhasil diambil.", ["13", "18"]) },
+    patch: {
+      tags: ["Orders"],
+      summary: "Ubah pesanan [v1.4]",
+      description:
+        V14 +
+        "Hanya pesanan `dipesan`. Hanya field yang dikirim yang diubah; `items` mengganti seluruh daftar (≥ 1, tanpa produk ganda). Item yang sudah ada tetap memakai harga awalnya; item baru memakai harga produk saat ini.\n\nTagihan ikut total baru: pesanan cash tetap lunas; untuk bon, total baru tidak boleh lebih kecil dari yang sudah dibayar (24).",
+      security: AUTH,
+      parameters: [path("orderId", "ID pesanan")],
+      requestBody: body(
+        obj({ scheduledDeliveryDate: nullable(date("≥ orderDate; `null` untuk mengosongkan")), items: arr(obj({ productId: uuid(), qtyDus: int(undefined, { minimum: 1 }) })) }, []),
+        { scheduledDeliveryDate: "2026-11-20", items: [{ productId: "991eac57-fbb4-49ab-beb6-68f5811d3eb6", qtyDus: 12 }] },
+      ),
+      responses: responses(ref("OrderDetail"), "Pesanan berhasil diperbarui.", ["11", "12", "13", "18", "20", "22", "24"], { json: true }),
+    },
+  },
+  "/orders/{orderId}/revert-delivery": {
+    post: {
+      tags: ["Orders"],
+      summary: "Urungkan pengiriman [v1.4]",
+      description:
+        V14 +
+        "Hanya pesanan `dikirim`. Stok dikembalikan sebagai pergerakan `delivery` positif dengan catatan \"Pengiriman dibatalkan\" (riwayat tetap bisa ditelusuri), status kembali `dipesan`. Tagihan dibuat saat pesanan dicatat (3.7), jadi tidak diubah. Pesanan `dipesan` → 20, `dibatalkan` → 22.",
+      security: AUTH,
+      parameters: [path("orderId", "ID pesanan")],
+      responses: responses(
+        obj({ orderId: uuid(), status: enm(["dipesan"]), stockAfter: arr(obj({ productId: uuid(), stockDus: int() })) }),
+        "Pengiriman berhasil diurungkan.",
+        ["13", "18", "20", "22"],
+      ),
+    },
+  },
+  "/orders/{orderId}/reopen": {
+    post: {
+      tags: ["Orders"],
+      summary: "Buka kembali pesanan batal [v1.4]",
+      description: V14 + "Hanya pesanan `dibatalkan`. Status kembali `dipesan`, stok tidak berubah, tagihannya aktif lagi. Pesanan `dipesan` → 22, `dikirim` → 20.",
+      security: AUTH,
+      parameters: [path("orderId", "ID pesanan")],
+      responses: responses(obj({ orderId: uuid(), status: enm(["dipesan"]) }), "Pesanan berhasil dibuka kembali.", ["13", "18", "20", "22"]),
+    },
   },
   "/orders/{orderId}/deliver": {
     post: {
@@ -688,9 +761,9 @@ export function openApiDocument() {
     openapi: "3.1.0",
     info: {
       title: "BYN Jaya Perkasa Grosir — Backend API",
-      version: "1.3.0-draft",
+      version: "1.4.0-draft",
       description: [
-        "Backend aplikasi stok & penjualan (Next.js + Supabase). Mengikuti kontrak tim **A26-CS018 v1.2**; endpoint bertanda **[v1.3]** adalah tambahan Full-Stack yang menunggu persetujuan tim.",
+        "Backend aplikasi stok & penjualan (Next.js + Supabase). Mengikuti kontrak tim **A26-CS018 v1.2**; endpoint bertanda **[v1.3]** / **[v1.4]** adalah tambahan Full-Stack yang menunggu persetujuan tim.",
         "",
         "### Konvensi",
         "- Semua respons: `{ responseMessage, responseCode, data }`; `data` = `null` jika gagal. Cek `responseCode`, tampilkan `responseMessage`.",
@@ -704,7 +777,7 @@ export function openApiDocument() {
         "| 00 | 200 | Berhasil |",
         CODE_TABLE,
         "",
-        "Kode 21–24 adalah usulan [v1.3].",
+        "Kode 21–24 adalah usulan [v1.3], kode 25 usulan [v1.4].",
       ].join("\n"),
     },
     servers: [{ url: "/api/v1", description: "Server ini" }],

@@ -4,13 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { RiRobot2Line, RiSendPlane2Fill } from "@remixicon/react";
 import { PageHeader } from "@/components/app/ui";
 import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking";
-import { Chip } from "@/components/base/badges/chip";
 import { IconButton } from "@/components/base/buttons/icon-button";
 import { TextareaBase } from "@/components/base/textarea/textarea";
-import { outstandingByStore, stockByProduct } from "@/lib/domain";
-import { formatDus, formatRupiah } from "@/lib/format";
-import { useStore } from "@/lib/store";
-import type { AppState } from "@/lib/types";
+import { ApiError } from "@/lib/api/client";
+import { askChat } from "@/lib/api/chat";
 import { cx } from "@/utils/cx";
 
 interface Message {
@@ -21,30 +18,9 @@ interface Message {
 
 const SUGGESTIONS = ["Stok Teh Gelas Melati tinggal berapa?", "Toko mana yang masih bon?", "Produk apa yang stoknya menipis?"];
 
-// Stand-in until /api/chat proxies the FastAPI chatbot: answers only from app data.
-function demoAnswer(state: AppState, question: string): string {
-  const q = question.toLowerCase();
-  const stock = stockByProduct(state);
-  if (q.includes("bon")) {
-    const owed = [...outstandingByStore(state)].sort((a, b) => b[1] - a[1]);
-    if (owed.length === 0) return "Semua bon sudah lunas.";
-    const lines = owed.map(([id, n]) => `• ${state.stores.find((s) => s.id === id)?.name}: ${formatRupiah(n)}`);
-    return `${owed.length} toko masih bon:\n${lines.join("\n")}`;
-  }
-  if (q.includes("menipis") || q.includes("habis")) {
-    const low = state.products.filter((p) => (stock.get(p.id) ?? 0) < p.minStockDus);
-    if (low.length === 0) return "Semua produk masih di atas stok minimum.";
-    return `Stok menipis:\n${low.map((p) => `• ${p.name}: ${formatDus(stock.get(p.id) ?? 0)} (minimum ${p.minStockDus})`).join("\n")}`;
-  }
-  const product = state.products.find((p) => q.includes(p.name.toLowerCase()));
-  if (product) return `Stok ${product.name} saat ini ${formatDus(stock.get(product.id) ?? 0)}.`;
-  if (q.includes("stok")) return "Sebutkan nama produknya, misalnya “stok Minuman Jeruk tinggal berapa?”.";
-  return "Maaf, data untuk pertanyaan itu tidak tersedia di aplikasi.";
-}
-
 export function AssistantScreen() {
-  const { state } = useStore();
   const [messages, setMessages] = useState<Message[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [thinking, setThinking] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -53,16 +29,23 @@ export function AssistantScreen() {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, thinking]);
 
-  function ask(text: string) {
+  async function ask(text: string) {
     const question = text.trim();
     if (!question || thinking) return;
     setMessages((m) => [...m, { id: Date.now(), role: "user", text: question }]);
     setDraft("");
     setThinking(true);
-    setTimeout(() => {
-      setMessages((m) => [...m, { id: Date.now() + 1, role: "assistant", text: demoAnswer(state, question) }]);
+    try {
+      // The AI can take up to 30s; send the sessionId so follow-ups share context.
+      const r = await askChat(question, sessionId ?? undefined);
+      setSessionId(r.sessionId);
+      setMessages((m) => [...m, { id: Date.now() + 1, role: "assistant", text: r.answer }]);
+    } catch (err) {
+      // Code 19 (AI down / quota) carries an Indonesian message; show it as the assistant's reply.
+      setMessages((m) => [...m, { id: Date.now() + 1, role: "assistant", text: err instanceof ApiError ? err.message : "Maaf, asisten sedang tidak bisa dihubungi. Coba lagi nanti." }]);
+    } finally {
       setThinking(false);
-    }, 700);
+    }
   }
 
   const submit = (e: FormEvent) => {
@@ -72,7 +55,7 @@ export function AssistantScreen() {
 
   return (
     <div className="flex min-h-[calc(100dvh-9rem)] flex-col gap-4 lg:min-h-[calc(100dvh-3rem)]">
-      <PageHeader title="Asisten" subtitle="Tanya soal stok, penjualan, dan bon" actions={<Chip color="purple" variant="caption">Demo</Chip>} />
+      <PageHeader title="Asisten" subtitle="Tanya soal stok, penjualan, dan bon" />
 
       <div className="flex flex-1 flex-col gap-3" aria-live="polite">
         {messages.length === 0 ? (
@@ -81,7 +64,7 @@ export function AssistantScreen() {
               <RiRobot2Line className="size-7 text-foreground-icon-secondary" aria-hidden />
             </span>
             <p className="max-w-xs text-body-regular text-text-secondary">
-              Jawaban diambil dari data aplikasi. Layanan chatbot FastAPI akan menggantikan mode demo ini.
+              Jawaban diambil dari data aplikasi lewat asisten AI.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((s) => (
