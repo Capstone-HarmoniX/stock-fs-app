@@ -1,0 +1,5 @@
+# Local-only test artifacts, never deployed.
+/e2e/proof/
+/e2e/results/
+/playwright-report/
+/.next-e2e/
