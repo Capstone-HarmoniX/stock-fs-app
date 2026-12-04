@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { ApiError, CODES, notFound, type Page } from "../http";
+import { logger } from "../logger";
 import type { Ctx } from "../route";
 import { addDays, jakartaIso } from "../time";
 import { allProducts } from "./catalog";
@@ -8,6 +9,8 @@ import { num, today } from "./common";
 
 /* Backend ↔ AI service (team contract §4). The browser never calls the AI
    service; errors come back to the FE as code 19 (v1.2 §1c). */
+
+const log = logger.child({ module: "ai" });
 
 const { dailySales, chatSessions, chatMessages, paymentBalances, orders, stores, products } = schema;
 
@@ -35,21 +38,24 @@ async function callAi<T>(path: string, body: unknown, timeoutMs: number): Promis
       cache: "no-store",
     });
   } catch (err) {
-    console.error("[ai] request failed", path, err);
+    log.error({ err, path }, "AI service request failed");
     throw unavailable();
   }
   let json: AiEnvelope<T>;
   try {
     json = (await res.json()) as AiEnvelope<T>;
   } catch {
-    console.error("[ai] non-JSON response", path, res.status);
+    log.error({ path, status: res.status }, "AI service returned non-JSON");
     throw unavailable();
   }
   if (json.responseCode === "00" && json.data) return json.data;
   if (json.responseCode === "15" || res.status === 429) throw rateLimited();
   if (json.responseCode === "13") throw new AiInsufficientHistory(json.responseMessage);
   // 14 = LLM down, 16 = bad API key (our config), 11/12/99 = request or service bug.
-  console.error("[ai] error response", path, res.status, json.responseCode, json.responseMessage);
+  log.error(
+    { path, status: res.status, responseCode: json.responseCode, responseMessage: json.responseMessage },
+    "AI service returned an error",
+  );
   throw unavailable();
 }
 
