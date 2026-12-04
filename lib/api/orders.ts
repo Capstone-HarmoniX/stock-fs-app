@@ -37,6 +37,9 @@ export interface ApiOrderPayment {
   paymentId: string;
   amountRp: number;
   paidDate: string;
+  /** Set when the owner reversed this payment; it no longer counts as paid. */
+  reversedAt?: string | null;
+  reverseReason?: string | null;
 }
 
 export interface ApiOrderDetail extends ApiOrder {
@@ -108,6 +111,11 @@ export function reopenOrder(id: string) {
 /** Record a partial bon payment on one order (contract B1). */
 export function payOrder(id: string, amountRp: number) {
   return api.post<{ orderId: string; paymentStatus: PaymentStatus; paidRp: number; remainingRp: number }>(`/orders/${id}/payments`, { amountRp });
+}
+
+/** Owner only: reverse one payment (`paymentId`) or all of an order's payments. */
+export function reversePayment(id: string, reason: string, paymentId?: string) {
+  return api.post<{ orderId: string; reversedCount: number; paymentStatus: PaymentStatus; paidRp: number; remainingRp: number }>(`/orders/${id}/payments/reverse`, { reason, paymentId });
 }
 
 /** Mark a bon fully paid (contract 3.10). */

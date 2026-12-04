@@ -12,13 +12,13 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx scripts/seed.ts",
+    "user:create": "tsx scripts/create-user.ts",
     "test:api": "tsx --test --test-concurrency=1 tests/api/*.test.mts"
   },
   "dependencies": {
     "@internationalized/date": "^3.12.4",
     "@remixicon/react": "^4.9.0",
     "@scalar/nextjs-api-reference": "^0.12.24",
-    "@supabase/supabase-js": "^2.119.2",
     "@tanstack/react-table": "^9.3.1",
     "drizzle-orm": "^0.45.4",
     "jose": "^6.2.18",
@@ -32,6 +32,9 @@
     "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
+    "@playwright/test": "^1.65.2",
     "@scalar/openapi-parser": "^0.29.29",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
@@ -39,6 +42,7 @@
     "@types/react-dom": "^19",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
+    "embedded-postgres": "^19.0.0-beta.20",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",

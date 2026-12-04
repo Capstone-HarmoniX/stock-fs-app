@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { RiErrorWarningLine, RiTruckLine } from "@remixicon/react";
+import { RiArrowGoBackLine, RiErrorWarningLine, RiTruckLine } from "@remixicon/react";
 import { FormDrawer } from "@/components/app/form-drawer";
 import { Button } from "@/components/base/buttons/button";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
 import { NumberField } from "@/components/base/number-field/number-field";
 import { toast } from "@/components/base/toast/toast";
 import { ApiError, toResult, type Result } from "@/lib/api/client";
-import { deliverOrder } from "@/lib/api/orders";
+import { Textarea } from "@/components/base/textarea/textarea";
+import { deliverOrder, reversePayment } from "@/lib/api/orders";
 import { formatDus, formatRupiah } from "@/lib/format";
 
 export function DeliverDialog({
@@ -153,5 +154,78 @@ export function PayDrawer({
         ) : null}
       </div>
     </FormDrawer>
+  );
+}
+
+/** Owner-only: reverse one payment entry, or all of an order's payments. */
+export function ReversePaymentDialog({
+  orderId,
+  paymentId,
+  summary,
+  isOpen,
+  onOpenChange,
+  onReversed,
+}: {
+  orderId: string;
+  /** Omit to reverse every active payment on the order. */
+  paymentId?: string;
+  summary: string;
+  isOpen: boolean;
+  onOpenChange: (o: boolean) => void;
+  onReversed?: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  const change = (open: boolean) => {
+    if (pending) return;
+    if (!open) { setError(null); setReason(""); }
+    onOpenChange(open);
+  };
+
+  const confirm = async () => {
+    if (pending) return;
+    if (reason.trim().length < 3) {
+      setError("Isi alasan pembatalan (minimal 3 karakter).");
+      return;
+    }
+    setPending(true);
+    try {
+      await reversePayment(orderId, reason.trim(), paymentId);
+      toast.info("Pembayaran dibatalkan", { description: "Pesanan kembali menjadi bon." });
+      setReason("");
+      setError(null);
+      onReversed?.();
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Gagal membatalkan pembayaran.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Modal isOpen={isOpen} onOpenChange={change} size="sm">
+      <ModalHeader icon={RiArrowGoBackLine} title={paymentId ? "Batalkan pembayaran ini?" : "Batalkan status lunas?"} description={summary} closeLabel="Tutup" />
+      <ModalBody>
+        <div className="flex flex-col gap-4">
+          <p className="text-body-2-regular text-text-secondary">
+            Pembayaran tidak dihapus: tetap tercatat sebagai dibatalkan, tetapi tidak dihitung lagi. Pesanan kembali menjadi bon dan bisa dibayar ulang.
+          </p>
+          <Textarea label="Alasan" value={reason} onChange={(v) => { setReason(v); setError(null); }} maxLength={200} rows={3} isRequired autoFocus />
+          {error ? (
+            <p role="alert" className="flex items-start gap-2 rounded-xl bg-background-tertiary-error px-3 py-2 text-body-2-medium text-text-error-primary">
+              <RiErrorWarningLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="secondary" onClick={() => change(false)} disabled={pending}>Kembali</Button>
+        <Button onClick={confirm} disabled={pending}>{pending ? "Menyimpan…" : "Batalkan pembayaran"}</Button>
+      </ModalFooter>
+    </Modal>
   );
 }
