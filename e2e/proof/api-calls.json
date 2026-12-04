@@ -1,0 +1,156 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "body": {
+        "username": "owner",
+        "password": "proof-pass-123"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Login berhasil.",
+        "responseCode": "00",
+        "data": {
+          "token": "eyJhbGciOiJIUzI1NiJ9.eyJ…(213 chars)",
+          "expiresIn": 3600,
+          "refreshToken": "eyJhbGciOiJIUzI1NiJ9.eyJ…(215 chars)",
+          "user": {
+            "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+            "username": "owner",
+            "name": "Owner",
+            "role": "owner"
+          }
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ…",
+      "body": null
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Data berhasil diambil.",
+        "responseCode": "00",
+        "data": {
+          "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+          "username": "owner",
+          "name": "Owner",
+          "role": "owner"
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ…",
+      "body": null
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Data berhasil diambil.",
+        "responseCode": "00",
+        "data": {
+          "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+          "username": "owner",
+          "name": "Owner",
+          "role": "owner"
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ…",
+      "body": null
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Data berhasil diambil.",
+        "responseCode": "00",
+        "data": {
+          "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+          "username": "owner",
+          "name": "Owner",
+          "role": "owner"
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ…",
+      "body": null
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Data berhasil diambil.",
+        "responseCode": "00",
+        "data": {
+          "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+          "username": "owner",
+          "name": "Owner",
+          "role": "owner"
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ…",
+      "body": null
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Data berhasil diambil.",
+        "responseCode": "00",
+        "data": {
+          "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+          "username": "owner",
+          "name": "Owner",
+          "role": "owner"
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJ…",
+      "body": null
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "responseMessage": "Data berhasil diambil.",
+        "responseCode": "00",
+        "data": {
+          "userId": "029d7686-49c3-44fe-9bc7-414d46edbec2",
+          "username": "owner",
+          "name": "Owner",
+          "role": "owner"
+        }
+      }
+    }
+  }
+]
