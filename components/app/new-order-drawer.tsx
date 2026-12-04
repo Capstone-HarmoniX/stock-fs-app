@@ -199,7 +199,7 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
               aria-label="Metode pembayaran"
               selectedKeys={method ? new Set<Key>([method]) : new Set<Key>()}
               onSelectionChange={(keys) => { const k = [...keys][0]; if (k) { setMethod(k as PaymentMethod); setError(null); } }}
-              className="w-full"
+              className="w-full border border-border-button-default"
             >
               <SegmentedControlItem id="cash" className="flex-1">Lunas (tunai)</SegmentedControlItem>
               <SegmentedControlItem id="bon" className="flex-1">Bon</SegmentedControlItem>
