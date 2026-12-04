@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { RiLockLine, RiUserLine } from "@remixicon/react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { ThemeSwitch } from "@/components/app/theme-switch";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -10,7 +10,6 @@ import { ApiError } from "@/lib/api/client";
 import { login } from "@/lib/api/auth";
 
 export function LoginScreen() {
-  const router = useRouter();
   const params = useSearchParams();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -31,7 +30,9 @@ export function LoginScreen() {
     setPending(true);
     try {
       await login(username.trim(), password);
-      router.replace(next);
+      // Hard navigation: a client-side router.replace can reuse a cached/prefetched
+      // proxy redirect (/ -> /login) from before the byn_session cookie existed.
+      window.location.replace(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Tidak bisa masuk. Coba lagi.");
       setPending(false);

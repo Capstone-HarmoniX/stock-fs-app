@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { PageSkeleton } from "@/components/app/ui";
 import { me, logout as clearAuth } from "@/lib/api/auth";
-import { onSessionChange, type ApiUser } from "@/lib/api/session";
+
+import { clearSession, onSessionChange, type ApiUser } from "@/lib/api/session";
 
 /**
  * Session guard around `app/(app)` (docs/INTEGRATION.md §4.3, layer 2).
@@ -37,7 +38,12 @@ export function SessionGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
+    let leaving = false;
     function goToLogin() {
+      if (leaving) return;
+      leaving = true;
+      // Drop the byn_session cookie first, otherwise proxy.ts bounces /login back to /.
+      clearSession();
       const path = window.location.pathname + window.location.search;
       const next = path.startsWith("/") && !path.startsWith("//") ? `?next=${encodeURIComponent(path)}` : "";
       router.replace(`/login${next}`);

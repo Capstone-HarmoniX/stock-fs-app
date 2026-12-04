@@ -50,12 +50,14 @@ const ERRORS: Record<string, { http: number; message: string }> = {
   "23": { http: 400, message: "Hasil hitung sama dengan stok tercatat, tidak ada yang diubah." },
   "24": { http: 400, message: "Jumlah bayar melebihi sisa bon." },
   "25": { http: 409, message: "Data punya riwayat, tidak bisa dihapus (arsipkan saja)." },
+  "26": { http: 403, message: "Hanya owner yang boleh melakukan ini." },
   "99": { http: 500, message: "Kesalahan internal server." },
 };
 
 const STATUS_TEXT: Record<number, string> = {
   400: "Request tidak valid",
   401: "Belum login / token tidak valid",
+  403: "Tidak punya akses (hanya owner)",
   404: "Data tidak ditemukan",
   409: "Bertentangan dengan kondisi data",
   415: "Content-Type bukan application/json",
@@ -192,7 +194,7 @@ const schemas: Record<string, Schema> = {
     allOf: [
       ref("Order"),
       obj({
-        payments: arr(obj({ paymentId: uuid(), amountRp: rp(), paidDate: date(), createdBy: ref("UserRef") })),
+        payments: arr(obj({ paymentId: uuid(), amountRp: rp(), paidDate: date(), createdBy: ref("UserRef"), reversedAt: nullable(str(undefined, { format: "date-time" })), reversedBy: ref("UserRef"), reverseReason: nullable(str()) })),
         deliveredAt: nullable(dateTime()),
         cancelledAt: nullable(dateTime()),
         createdBy: ref("UserRef"),
@@ -326,7 +328,7 @@ const paths: Record<string, Record<string, unknown>> = {
     post: {
       tags: ["Auth"],
       summary: "Login owner",
-      description: "Mengembalikan access token Supabase. Kirim sebagai `Authorization: Bearer {token}` di endpoint lain.",
+      description: "Mengembalikan access token (JWT milik aplikasi). Kirim sebagai `Authorization: Bearer {token}` di endpoint lain.",
       security: NO_AUTH,
       requestBody: body(obj({ username: str(undefined, { maxLength: 50 }), password: str(undefined, { maxLength: 100, format: "password" }) }), { username: "owner", password: "********" }),
       responses: responses(ref("Session"), "Login berhasil.", ["11", "17"], { json: true }),
@@ -660,6 +662,22 @@ const paths: Record<string, Record<string, unknown>> = {
       responses: responses(ref("PayPartResult"), "Pembayaran berhasil dicatat.", ["11", "12", "13", "16", "18", "22", "24"], { json: true }),
     },
   },
+  "/orders/{orderId}/payments/reverse": {
+    post: {
+      tags: ["Payments & Bon"],
+      summary: "Batalkan pembayaran (owner) [v1.6]",
+      description: "Hanya owner. Entri pembayaran tidak dihapus: ditandai dibatalkan (waktu, oleh siapa, alasan) dan tidak dihitung lagi sebagai terbayar, sehingga pesanan kembali menjadi bon. Tanpa `paymentId`, semua pembayaran aktif pesanan dibatalkan.",
+      security: AUTH,
+      parameters: [path("orderId", "ID pesanan")],
+      requestBody: body(obj({ paymentId: uuid("Satu entri; kosong = semua"), reason: str("Alasan, maks 200 karakter") }, ["reason"]), { reason: "Salah input" }),
+      responses: responses(
+        obj({ orderId: uuid(), reversedCount: int(), paymentStatus: str(undefined, { enum: ["lunas", "bon"] }), paidRp: rp(), remainingRp: rp(), totalBonRp: rp() }),
+        "Pembayaran dibatalkan.",
+        ["11", "12", "13", "18", "22", "23", "26"],
+        { json: true },
+      ),
+    },
+  },
   "/receivables": {
     get: {
       tags: ["Payments & Bon"],
@@ -763,7 +781,7 @@ export function openApiDocument() {
       title: "BYN Jaya Perkasa Grosir — Backend API",
       version: "1.4.0-draft",
       description: [
-        "Backend aplikasi stok & penjualan (Next.js + Supabase). Mengikuti kontrak tim **A26-CS018 v1.2**; endpoint bertanda **[v1.3]** / **[v1.4]** adalah tambahan Full-Stack yang menunggu persetujuan tim.",
+        "Backend aplikasi stok & penjualan (Next.js + Postgres). Mengikuti kontrak tim **A26-CS018 v1.2**; endpoint bertanda **[v1.3]** / **[v1.4]** adalah tambahan Full-Stack yang menunggu persetujuan tim.",
         "",
         "### Konvensi",
         "- Semua respons: `{ responseMessage, responseCode, data }`; `data` = `null` jika gagal. Cek `responseCode`, tampilkan `responseMessage`.",

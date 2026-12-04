@@ -23,7 +23,7 @@ async function paidSoFar(tx: Tx, paymentId: string): Promise<number> {
   const [row] = await tx
     .select({ s: sql<number>`coalesce(sum(${paymentEntries.amountRp}), 0)`.mapWith(Number) })
     .from(paymentEntries)
-    .where(eq(paymentEntries.paymentId, paymentId));
+    .where(and(eq(paymentEntries.paymentId, paymentId), isNull(paymentEntries.reversedAt)));
   return row.s;
 }
 
@@ -50,6 +50,37 @@ async function insertEntry(tx: Tx, ctx: Ctx, paymentId: string, amountRp: number
     if (hint === "payment_voided") throw cancelled();
     throw err;
   }
+}
+
+/** [v1.6] Owner only: reverse one payment entry, or all active entries of an order.
+    Entries are kept (with who/when/why) but stop counting as paid, so the order
+    goes back to bon and the money shows up in receivables again. */
+export async function reversePayment(ctx: Ctx, user: { role: string }, orderId: string, input: { paymentId?: string; reason: string }) {
+  if (user.role !== "owner") throw new ApiError(CODES.FORBIDDEN, "Hanya owner yang boleh membatalkan pembayaran.");
+  return withUser(ctx.userId, async (tx) => {
+    const p = await lockOrderPayment(tx, orderId);
+    const conds = [eq(paymentEntries.paymentId, p.paymentId), isNull(paymentEntries.reversedAt)];
+    if (input.paymentId) conds.push(eq(paymentEntries.id, input.paymentId));
+    const reversed = await tx
+      .update(paymentEntries)
+      .set({ reversedAt: ctx.now, reversedBy: ctx.userId, reverseReason: input.reason })
+      .where(and(...conds))
+      .returning({ id: paymentEntries.id });
+    if (reversed.length === 0) {
+      if (input.paymentId) throw notFound("Pembayaran");
+      throw new ApiError(CODES.NO_CHANGE, "Tidak ada pembayaran yang bisa dibatalkan.");
+    }
+    const paidRp = await paidSoFar(tx, p.paymentId);
+    const remainingRp = p.amountRp - paidRp;
+    return {
+      orderId,
+      reversedCount: reversed.length,
+      paymentStatus: remainingRp === 0 ? ("lunas" as const) : ("bon" as const),
+      paidRp,
+      remainingRp,
+      totalBonRp: await totalBonRp(tx),
+    };
+  });
 }
 
 /** 3.10: pay off the whole remaining bon. */
