@@ -8,6 +8,9 @@ import { aiOk, call, createUser, prepareDatabase, startFakeAi, tokenFor } from "
 await prepareDatabase();
 
 const me = await import("@/app/api/v1/auth/me/route");
+const loginR = await import("@/app/api/v1/auth/login/route");
+const refreshR = await import("@/app/api/v1/auth/refresh/route");
+const reverseR = await import("@/app/api/v1/orders/[orderId]/payments/reverse/route");
 const categories = await import("@/app/api/v1/categories/route");
 const products = await import("@/app/api/v1/products/route");
 const product = await import("@/app/api/v1/products/[productId]/route");
@@ -64,6 +67,28 @@ describe("auth & envelope", () => {
   it("rejects a token for a user without a profile", async () => {
     const r = await call(me.GET, { token: await tokenFor(crypto.randomUUID()) });
     assert.equal(r.code, "18");
+  });
+
+  it("logs in with the hashed password and rejects a wrong one", async () => {
+    const bad = await call(loginR.POST, { body: { username: "owner", password: "wrong-password" } });
+    assert.equal(bad.code, "17");
+    const unknown = await call(loginR.POST, { body: { username: "nobody", password: "password-for-tests" } });
+    assert.equal(unknown.code, "17");
+    const good = await call(loginR.POST, { body: { username: "OWNER", password: "password-for-tests" } });
+    assert.equal(good.code, "00");
+    assert.equal(good.data.user.userId, ownerId);
+    const who = await call(me.GET, { token: good.data.token });
+    assert.equal(who.code, "00");
+  });
+
+  it("refreshes only with a refresh token", async () => {
+    const login = await call(loginR.POST, { body: { username: "owner", password: "password-for-tests" } });
+    const ok = await call(refreshR.POST, { body: { refreshToken: login.data.refreshToken } });
+    assert.equal(ok.code, "00");
+    const asAccess = await call(refreshR.POST, { body: { refreshToken: login.data.token } });
+    assert.equal(asAccess.code, "18");
+    const asBearer = await call(me.GET, { token: login.data.refreshToken });
+    assert.equal(asBearer.code, "18");
   });
 
   it("returns the current user", async () => {
@@ -299,6 +324,45 @@ describe("orders, delivery & payments", () => {
     assert.deepEqual([r.code, r.data.paymentStatus, r.data.totalBonRp], ["00", "lunas", 0]);
     r = await call(payFull.PATCH, { token, params: { orderId: ids.bonOrder }, body: { paymentStatus: "lunas" } });
     assert.equal(r.code, "16");
+  });
+
+  type ReversedEntry = { paymentId: string; reversedAt: string | null; reverseReason: string | null; reversedBy: { userId: string } | null };
+
+  it("owner can reverse a lunas payment; staff cannot; history is kept", async () => {
+    const orderId = ids.bonOrder; // lunas after 120.000 + 200.000
+    const { upsertUser } = await import("@/lib/server/auth");
+    const staffId = await upsertUser({ username: "staff1", password: "password-for-tests", role: "staff" });
+    const staffToken = await tokenFor(staffId);
+
+    let r = await call(reverseR.POST, { token: staffToken, params: { orderId }, body: { reason: "salah input" } });
+    assert.deepEqual([r.status, r.code], [403, "26"]);
+    r = await call(reverseR.POST, { token, params: { orderId }, body: {} });
+    assert.equal(r.code, "11"); // reason is required
+
+    r = await call(reverseR.POST, { token, params: { orderId }, body: { reason: "salah input" } });
+    assert.equal(r.code, "00", r.message);
+    assert.deepEqual([r.data.reversedCount, r.data.paymentStatus, r.data.paidRp, r.data.remainingRp], [2, "bon", 0, 320000]);
+    assert.equal(r.data.totalBonRp >= 320000, true);
+
+    const detail = await call(order.GET, { token, params: { orderId } });
+    assert.equal(detail.data.paymentStatus, "bon");
+    assert.equal(detail.data.paidRp, 0);
+    const entries: ReversedEntry[] = detail.data.payments;
+    assert.equal(entries.length, 2); // kept as history
+    assert.equal(entries.every((e) => e.reversedAt && e.reverseReason === "salah input" && e.reversedBy?.userId === ownerId), true);
+
+    r = await call(reverseR.POST, { token, params: { orderId }, body: { reason: "lagi" } });
+    assert.equal(r.code, "23"); // nothing left to reverse
+
+    // It can be paid again, and a single entry can be reversed.
+    r = await call(payPart.POST, { token, params: { orderId }, body: { amountRp: 100000 } });
+    assert.equal(r.code, "00", r.message);
+    const again = await call(order.GET, { token, params: { orderId } });
+    const entry = (again.data.payments as ReversedEntry[]).find((e) => !e.reversedAt)!;
+    r = await call(reverseR.POST, { token, params: { orderId }, body: { paymentId: entry.paymentId, reason: "salah jumlah" } });
+    assert.deepEqual([r.code, r.data.reversedCount, r.data.remainingRp], ["00", 1, 320000]);
+    r = await call(payFull.PATCH, { token, params: { orderId }, body: { paymentStatus: "lunas" } });
+    assert.deepEqual([r.code, r.data.paymentStatus], ["00", "lunas"]); // back to lunas for the next tests
   });
 
   it("store payment splits across bons oldest first", async () => {

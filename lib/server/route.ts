@@ -22,14 +22,16 @@ interface Args<P extends Params> {
 /** Route handler that requires `Authorization: Bearer` (code 18 otherwise). */
 export function authed<P extends Params = Params>(fn: (args: Args<P>) => Promise<Response>) {
   return async (req: Request, route: RouteContext<P>): Promise<Response> => {
+    let userId: string | null = null;
     try {
       const user = await authenticate(req);
+      userId = user.userId;
       const params = (await route?.params) ?? ({} as P);
       return await fn({ req, params, user, ctx: { userId: user.userId, now: new Date() } });
     } catch (err) {
       // Let Next's own control-flow errors (e.g. build-time prerender bailout) through.
       unstable_rethrow(err);
-      return errorResponse(err);
+      return errorResponse(err, { req, userId });
     }
   };
 }
@@ -42,7 +44,7 @@ export function open(fn: (req: Request) => Promise<Response>) {
     } catch (err) {
       // Let Next's own control-flow errors (e.g. build-time prerender bailout) through.
       unstable_rethrow(err);
-      return errorResponse(err);
+      return errorResponse(err, { req });
     }
   };
 }

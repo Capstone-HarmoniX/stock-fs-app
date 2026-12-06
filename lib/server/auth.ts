@@ -1,12 +1,11 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import { jwtVerify, SignJWT, type JWTPayload } from "jose";
 import { getDb, schema } from "@/lib/db";
 import { ApiError, CODES } from "./http";
 
-/* Login goes through Supabase Auth; the API accepts the Supabase access token
-   as `Authorization: Bearer`. Usernames are mapped to the auth email via
-   profiles (team contract 3.1 logs in with a username). */
+/* Own auth: passwords are hashed with scrypt and stored in profiles.password_hash;
+   access/refresh tokens are HS256 JWTs signed with AUTH_JWT_SECRET. */
 
 export interface AuthUser {
   userId: string;
@@ -15,26 +14,72 @@ export interface AuthUser {
   role: "owner" | "staff";
 }
 
+const ISSUER = "byn-api";
+const ACCESS_TTL_SECONDS = 60 * 60; // 1 hour
+const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
 const badToken = () => new ApiError(CODES.BAD_TOKEN, "Token tidak valid atau kedaluwarsa, silakan login ulang.");
 const badLogin = () => new ApiError(CODES.BAD_LOGIN, "Username atau password salah.");
 
-function env(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`${name} is not set`);
-  return v;
+function secretKey(): Uint8Array {
+  const secret = process.env.AUTH_JWT_SECRET;
+  if (!secret || secret.length < 32) throw new Error("AUTH_JWT_SECRET must be set (min 32 characters).");
+  return new TextEncoder().encode(secret);
 }
 
-let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
+/* ---------------------------------------------------------------- passwords */
 
-/** Verify a Supabase access token. Uses the legacy HS256 secret when
-    SUPABASE_JWT_SECRET is set, otherwise the project's public JWKS. */
-async function verifyJwt(token: string): Promise<JWTPayload> {
-  const opts = { audience: "authenticated" };
-  const secret = process.env.SUPABASE_JWT_SECRET;
-  if (secret) return (await jwtVerify(token, new TextEncoder().encode(secret), opts)).payload;
-  jwks ??= createRemoteJWKSet(new URL("/auth/v1/.well-known/jwks.json", env("NEXT_PUBLIC_SUPABASE_URL")));
-  return (await jwtVerify(token, jwks, opts)).payload;
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16);
+  const hash = scryptSync(password, salt, 64);
+  return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
+
+export function verifyPassword(password: string, stored: string | null | undefined): boolean {
+  const [scheme, saltHex, hashHex] = (stored ?? "").split("$");
+  if (scheme !== "scrypt" || !saltHex || !hashHex) return false;
+  const expected = Buffer.from(hashHex, "hex");
+  const actual = scryptSync(password, Buffer.from(saltHex, "hex"), expected.length);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+/* ------------------------------------------------------------------- tokens */
+
+type TokenType = "access" | "refresh";
+
+function sign(userId: string, typ: TokenType, ttl: number): Promise<string> {
+  return new SignJWT({ typ })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(userId)
+    .setIssuer(ISSUER)
+    .setIssuedAt()
+    .setExpirationTime(`${ttl}s`)
+    .sign(secretKey());
+}
+
+async function verify(token: string, typ: TokenType): Promise<JWTPayload> {
+  const { payload } = await jwtVerify(token, secretKey(), { issuer: ISSUER, algorithms: ["HS256"] });
+  if (payload.typ !== typ || !payload.sub) throw new Error("wrong token type");
+  return payload;
+}
+
+export interface Session {
+  token: string;
+  expiresIn: number;
+  refreshToken: string;
+  user: AuthUser;
+}
+
+async function issueSession(user: AuthUser): Promise<Session> {
+  return {
+    token: await sign(user.userId, "access", ACCESS_TTL_SECONDS),
+    expiresIn: ACCESS_TTL_SECONDS,
+    refreshToken: await sign(user.userId, "refresh", REFRESH_TTL_SECONDS),
+    user,
+  };
+}
+
+/* -------------------------------------------------------------------- users */
 
 export async function profileById(userId: string): Promise<AuthUser | null> {
   const [p] = await getDb().select().from(schema.profiles).where(eq(schema.profiles.id, userId)).limit(1);
@@ -45,71 +90,61 @@ export async function authenticate(req: Request): Promise<AuthUser> {
   const header = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
   if (!match) throw badToken();
-  let payload: JWTPayload;
+  let sub: string;
   try {
-    payload = await verifyJwt(match[1]);
+    sub = (await verify(match[1], "access")).sub as string;
   } catch {
     throw badToken();
   }
-  if (!payload.sub) throw badToken();
-  const user = await profileById(payload.sub);
+  const user = await profileById(sub);
   if (!user) throw badToken();
   return user;
 }
 
-function supabase(): SupabaseClient {
-  return createClient(env("NEXT_PUBLIC_SUPABASE_URL"), env("NEXT_PUBLIC_SUPABASE_ANON_KEY"), {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-}
-
-/** Supabase admin client (service role). Used by the seed to create the owner. */
-export function supabaseAdmin(): SupabaseClient {
-  return createClient(env("NEXT_PUBLIC_SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-}
-
-export interface Session {
-  token: string;
-  expiresIn: number;
-  refreshToken: string;
-  user: AuthUser;
-}
-
 export async function login(username: string, password: string): Promise<Session> {
-  const rows = await getDb().execute<{ id: string; email: string | null }>(sql`
-    select u.id, u.email from public.profiles p
-    join auth.users u on u.id = p.id
-    where lower(p.username) = lower(${username})
-    limit 1`);
-  const row = rows[0];
-  if (!row?.email) throw badLogin();
-
-  const { data, error } = await supabase().auth.signInWithPassword({ email: row.email, password });
-  if (error || !data.session) {
-    if (error && error.status && error.status >= 500) throw error;
-    throw badLogin();
-  }
-  const user = await profileById(row.id);
-  if (!user) throw badLogin();
-  return {
-    token: data.session.access_token,
-    expiresIn: data.session.expires_in,
-    refreshToken: data.session.refresh_token,
-    user,
-  };
+  const [p] = await getDb()
+    .select()
+    .from(schema.profiles)
+    .where(sql`lower(${schema.profiles.username}) = lower(${username})`)
+    .limit(1);
+  // Hash even when the user is unknown so timing does not reveal valid usernames.
+  const valid = verifyPassword(password, p?.passwordHash ?? "scrypt$00$00");
+  if (!p || !valid) throw badLogin();
+  return issueSession({ userId: p.id, username: p.username, name: p.name, role: p.role });
 }
 
 export async function refresh(refreshToken: string): Promise<Session> {
-  const { data, error } = await supabase().auth.refreshSession({ refresh_token: refreshToken });
-  if (error || !data.session || !data.user) throw badToken();
-  const user = await profileById(data.user.id);
+  let sub: string;
+  try {
+    sub = (await verify(refreshToken, "refresh")).sub as string;
+  } catch {
+    throw badToken();
+  }
+  const user = await profileById(sub);
   if (!user) throw badToken();
-  return {
-    token: data.session.access_token,
-    expiresIn: data.session.expires_in,
-    refreshToken: data.session.refresh_token,
-    user,
-  };
+  return issueSession(user);
+}
+
+/** Create a user, or reset the password of an existing one (same username). */
+export async function upsertUser(input: {
+  username: string;
+  password: string;
+  name?: string;
+  role?: "owner" | "staff";
+}): Promise<string> {
+  const username = input.username.trim().toLowerCase();
+  if (!/^[a-z0-9._]{3,50}$/.test(username)) throw new Error("Username must be 3-50 chars of a-z, 0-9, '.' or '_'.");
+  if (input.password.length < 8) throw new Error("Password must be at least 8 characters.");
+  const db = getDb();
+  const passwordHash = hashPassword(input.password);
+  const [existing] = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(sql`lower(${schema.profiles.username}) = ${username}`).limit(1);
+  if (existing) {
+    await db.update(schema.profiles).set({ passwordHash }).where(eq(schema.profiles.id, existing.id));
+    return existing.id;
+  }
+  const [row] = await db
+    .insert(schema.profiles)
+    .values({ username, passwordHash, name: input.name ?? "", role: input.role ?? "owner" })
+    .returning({ id: schema.profiles.id });
+  return row.id;
 }
