@@ -5,8 +5,8 @@ import { useMemo } from "react";
 import { RiAlertLine, RiArrowRightSLine, RiBox3Line, RiLineChartLine, RiShoppingCart2Line, RiSparkling2Line, RiTruckLine, RiWallet3Line } from "@remixicon/react";
 import { StatCards, type Stat } from "@/components/application/dashboard/stat-cards";
 import { Chip } from "@/components/base/badges/chip";
-import { Spinner } from "@/components/base/spinner/spinner";
-import { Card, IconTile, List, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
+import { Card, DashboardSkeleton, IconTile, List, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
 import { SalesChart, type WeekPoint } from "@/components/screens/sales-chart";
 import { getDashboardSummary, getStockPredictions } from "@/lib/api/dashboard";
 import { useApi } from "@/lib/api/use-api";
@@ -39,7 +39,7 @@ export function HomeScreen() {
     return (
       <div className="flex flex-col gap-6">
         <PageHeader title={greeting} subtitle={todayLabel} />
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <DashboardSkeleton />
       </div>
     );
   }
@@ -50,7 +50,7 @@ export function HomeScreen() {
         <PageHeader title={greeting} subtitle={todayLabel} />
         <Card className="flex flex-col items-center gap-3 py-10 text-center">
           <p className="text-body-regular text-text-secondary">{error ?? "Gagal memuat ringkasan."}</p>
-          <button type="button" onClick={refresh} className="text-body-medium text-accent-600">Coba lagi</button>
+          <button type="button" onClick={refresh} className="text-body-medium text-text-accent">Coba lagi</button>
         </Card>
       </div>
     );
@@ -147,7 +147,9 @@ export function HomeScreen() {
             <p className="text-body-2-regular text-text-secondary">Perkiraan kebutuhan 7 hari ke depan dari model.</p>
           </div>
           {forecast.loading && !forecast.data ? (
-            <div className="flex justify-center py-6"><Spinner /></div>
+            <div aria-busy="true" aria-label="Memuat perkiraan" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 rounded-2xl" />)}
+            </div>
           ) : forecast.error || !forecast.data ? (
             <p className="text-body-2-regular text-text-tertiary">Prediksi belum tersedia.</p>
           ) : (

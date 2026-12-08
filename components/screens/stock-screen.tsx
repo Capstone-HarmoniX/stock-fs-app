@@ -3,12 +3,11 @@
 import { useMemo, useState } from "react";
 import { RiAddLine, RiBox3Line, RiSearchLine } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
-import { EmptyState, PageHeader } from "@/components/app/ui";
+import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { ProductDrawer } from "@/components/screens/stock-drawers";
 import { listProducts, type ApiProduct, type StockStatus } from "@/lib/api/products";
 import { useApi } from "@/lib/api/use-api";
@@ -84,7 +83,7 @@ export function StockScreen() {
       {error ? (
         <EmptyState icon={RiBox3Line} title="Gagal memuat stok" description={error} action={<Button onClick={refresh}>Coba lagi</Button>} />
       ) : loading && !data ? (
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <ListSkeleton />
       ) : (
         <DataTable
           label="Daftar stok"

@@ -49,3 +49,5 @@ next-env.d.ts
 /e2e/results/
 /playwright-report/
 /.next-e2e/
+/e2e/proof/
+/e2e-site/

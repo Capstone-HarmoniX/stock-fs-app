@@ -4,10 +4,9 @@ import { useState } from "react";
 import { RiArrowGoBackLine, RiCheckLine, RiCloseLine, RiEditLine, RiFileList3Line, RiWallet3Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { EditOrderDrawer } from "@/components/app/edit-order-drawer";
-import { Card, EmptyState, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Card, DetailSkeleton, EmptyState, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
 import { useSession } from "@/components/app/session-guard";
 import { DeliverDialog, PayDrawer, ReversePaymentDialog } from "@/components/screens/payment-dialogs";
@@ -39,7 +38,7 @@ export function OrderScreen({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Pesanan" back="/pesanan" />
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <DetailSkeleton />
       </div>
     );
   }

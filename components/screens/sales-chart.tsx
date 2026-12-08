@@ -32,7 +32,7 @@ export function SalesChart({ data }: { data: WeekPoint[] }) {
           />
           <Bar dataKey="total" radius={[6, 6, 6, 6]} maxBarSize={36} label={false}>
             {data.map((d) => (
-              <Cell key={d.label} fill={d.current ? "var(--color-chart-2-active)" : "var(--color-foreground-icon-tertiary)"} />
+              <Cell key={d.label} fill={d.current ? "var(--color-chart-bar-current)" : "var(--color-chart-bar)"} />
             ))}
           </Bar>
         </BarChart>

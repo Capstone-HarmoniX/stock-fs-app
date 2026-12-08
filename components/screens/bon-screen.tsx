@@ -3,10 +3,9 @@
 import { useEffect, useState } from "react";
 import { RiSearchLine, RiWallet3Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
-import { Card, EmptyState, PageHeader } from "@/components/app/ui";
+import { Card, EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Chip } from "@/components/base/badges/chip";
 import { SearchField } from "@/components/base/search-field/search-field";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { receivablesByStore, type ReceivableRow } from "@/lib/api/stores";
 import { useApi } from "@/lib/api/use-api";
 import { formatNumber, formatRupiah } from "@/lib/format";
@@ -67,9 +66,9 @@ export function BonScreen() {
       <SearchField aria-label="Cari toko" placeholder="Cari nama toko" value={query} onChange={setQuery} clearLabel="Hapus" icon={RiSearchLine} className="sm:max-w-xs" />
 
       {error ? (
-        <EmptyState icon={RiWallet3Line} title="Gagal memuat bon" description={error} action={<button type="button" onClick={refresh} className="text-body-medium text-accent-600">Coba lagi</button>} />
+        <EmptyState icon={RiWallet3Line} title="Gagal memuat bon" description={error} action={<button type="button" onClick={refresh} className="text-body-medium text-text-accent">Coba lagi</button>} />
       ) : loading && !data ? (
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <ListSkeleton />
       ) : (
         <DataTable
           label="Bon per toko"

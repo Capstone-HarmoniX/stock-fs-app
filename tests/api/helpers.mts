@@ -14,6 +14,7 @@ const JWT_SECRET = "test-jwt-secret-at-least-32-characters-long";
 process.env.DATABASE_URL = TEST_URL;
 process.env.AUTH_JWT_SECRET = JWT_SECRET;
 process.env.DATABASE_POOL_MAX ??= "10";
+process.env.LOG_LEVEL ??= "silent";
 delete process.env.AI_SERVICE_URL;
 
 let prepared: Promise<void> | undefined;
