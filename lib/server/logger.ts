@@ -16,7 +16,7 @@ const usePretty = !isProd && process.env.LOG_PRETTY !== "false";
 
 function createLogger(): Logger {
   const options: pino.LoggerOptions = {
-    level: process.env.LOG_LEVEL ?? (isProd ? "info" : "debug"),
+    level: process.env.LOG_LEVEL || (isProd ? "info" : "debug"),
     base: { app: "stock-fs-app", env: process.env.NODE_ENV },
     timestamp: pino.stdTimeFunctions.isoTime,
     redact: {

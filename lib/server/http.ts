@@ -81,6 +81,13 @@ export function errorResponse(err: unknown, scope: ErrorScope = {}): Response {
   return envelope(CODES.INTERNAL, "Kesalahan internal server.", null);
 }
 
+/** One line per API request: info for 2xx/3xx, warn for 4xx, error for 5xx. */
+export function logRequest(scope: ErrorScope, status: number, startedAt: number) {
+  const fields = { ...requestFields(scope), status, ms: Math.round(performance.now() - startedAt) };
+  const level = status >= 500 ? "error" : status >= 400 ? "warn" : "info";
+  logger[level](fields, `${fields.method} ${fields.path} ${status}`);
+}
+
 function requestFields({ req, userId }: ErrorScope) {
   if (!req) return { userId };
   // Path only: query strings can carry search terms and other user input.
