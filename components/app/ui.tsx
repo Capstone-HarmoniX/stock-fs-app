@@ -124,6 +124,90 @@ export function EmptyState({ icon: Icon, title, description, action }: { icon: I
   );
 }
 
+const rowKeys = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+/** Rows of a list or table while it loads. */
+export function ListSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Memuat" className="flex flex-col divide-y divide-separator-border rounded-3xl border border-border-button-default bg-background-primary-default">
+      {rowKeys(rows).map((i) => (
+        <div key={i} className="flex items-center gap-4 px-4 py-3.5">
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton shape="text" className="h-4 w-2/5" />
+            <Skeleton shape="text" className="h-3 w-1/4" />
+          </div>
+          <Skeleton shape="text" className="h-5 w-16" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Summary card above a list: order, store and product pages. */
+export function DetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Memuat" className="flex flex-col gap-5">
+      <Card className="flex flex-col gap-4">
+        <Skeleton shape="text" className="h-3 w-20" />
+        <Skeleton shape="text" className="h-8 w-40" />
+        <div className="grid grid-cols-3 gap-2">
+          <Skeleton className="h-14" />
+          <Skeleton className="h-14" />
+          <Skeleton className="h-14" />
+        </div>
+        <Skeleton className="h-11" />
+      </Card>
+      <Skeleton shape="text" className="h-5 w-28" />
+      <ListSkeleton rows={3} />
+    </div>
+  );
+}
+
+/** Beranda: stat tiles, next delivery, chart and low stock. */
+export function DashboardSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Memuat" className="flex flex-col gap-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {rowKeys(4).map((i) => (
+          <div key={i} className="flex flex-col gap-3 rounded-3xl bg-background-secondary-default p-4">
+            <Skeleton className="size-8" />
+            <Skeleton shape="text" className="h-3 w-24" />
+            <Skeleton shape="text" className="h-7 w-20" />
+          </div>
+        ))}
+      </div>
+      <Card className="flex flex-col gap-3">
+        <Skeleton shape="text" className="h-4 w-48" />
+        <Skeleton className="h-10" />
+      </Card>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="flex h-72 flex-col gap-3">
+          <Skeleton shape="text" className="h-4 w-36" />
+          <Skeleton className="flex-1" />
+        </Card>
+        <ListSkeleton rows={3} />
+      </div>
+    </div>
+  );
+}
+
+/** Product rows with a quantity field, inside the order drawers. */
+export function ProductRowsSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <ul aria-busy="true" aria-label="Memuat produk" className="flex flex-col divide-y divide-separator-border">
+      {rowKeys(rows).map((i) => (
+        <li key={i} className="flex items-center gap-3 py-2.5">
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton shape="text" className="h-4 w-1/2" />
+            <Skeleton shape="text" className="h-3 w-1/3" />
+          </div>
+          <Skeleton className="h-8 w-32 rounded-lg" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function PageSkeleton() {
   return (
     <div className="flex flex-col gap-4 pt-6" aria-busy="true" aria-label="Memuat">

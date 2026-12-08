@@ -4,11 +4,10 @@ import { useMemo, useState } from "react";
 import { RiCheckLine, RiTruckLine } from "@remixicon/react";
 import type { Key } from "react-aria-components";
 import { columnHelper, DataTable } from "@/components/app/data-table";
-import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Card, EmptyState, ListSkeleton, PageHeader, SectionTitle } from "@/components/app/ui";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { DeliverDialog } from "@/components/screens/payment-dialogs";
 import { listOrders, type ApiOrder } from "@/lib/api/orders";
 import { listProducts, type ApiProduct } from "@/lib/api/products";
@@ -83,7 +82,7 @@ export function DeliveryScreen() {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Pengiriman" back="/pesanan" />
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <ListSkeleton />
       </div>
     );
   }

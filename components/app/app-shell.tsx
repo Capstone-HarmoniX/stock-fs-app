@@ -22,7 +22,10 @@ import {
   RiWallet3Fill,
   RiWallet3Line,
 } from "@remixicon/react";
+import { AssistantSheet, useAssistantChat, type AssistantChat } from "@/components/app/assistant-chat";
+import { Brand } from "@/components/app/brand";
 import { NewOrderDrawer } from "@/components/app/new-order-drawer";
+import { QuickActions } from "@/components/app/quick-actions";
 import { useSession } from "@/components/app/session-guard";
 import { ThemeSwitch } from "@/components/app/theme-switch";
 import { PageSkeleton } from "@/components/app/ui";
@@ -49,7 +52,7 @@ const NAV: NavItem[] = [
   { href: "/pelanggan", label: "Pelanggan", icon: RiContactsBook2Line, activeIcon: RiContactsBook2Fill, mobile: true },
   { href: "/pengiriman", label: "Pengiriman", icon: RiTruckLine, activeIcon: RiTruckFill, mobile: false },
   { href: "/bon", label: "Bon", icon: RiWallet3Line, activeIcon: RiWallet3Fill, mobile: true },
-  { href: "/asisten", label: "Asisten", icon: RiRobot2Line, activeIcon: RiRobot2Fill, mobile: true },
+  { href: "/asisten", label: "Asisten", icon: RiRobot2Line, activeIcon: RiRobot2Fill, mobile: false },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -62,8 +65,9 @@ interface ShellValue {
   openNewOrder: (storeId?: string) => void;
   /** Bump to refetch data (badges, etc.) after a mutation. */
   notifyChanged: () => void;
+  chat: AssistantChat;
 }
-const ShellContext = createContext<ShellValue>({ openNewOrder: () => {}, notifyChanged: () => {} });
+const ShellContext = createContext<ShellValue>({ openNewOrder: () => {}, notifyChanged: () => {}, chat: { messages: [], thinking: false, ask: () => {} } });
 export const useShell = () => useContext(ShellContext);
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -87,23 +91,20 @@ function ShellFrame({ children }: { children: ReactNode }) {
     "/pengiriman": badgeData?.pendingDeliveries ?? 0,
   }), [badgeData]);
   const [newOrder, setNewOrder] = useState<{ open: boolean; storeId?: string }>({ open: false });
+  const [chatOpen, setChatOpen] = useState(false);
+  const chat = useAssistantChat();
   const shell = useMemo<ShellValue>(() => ({
     openNewOrder: (storeId) => setNewOrder({ open: true, storeId }),
     notifyChanged: refreshBadges,
-  }), [refreshBadges]);
+    chat,
+  }), [refreshBadges, chat]);
   const hideFab = pathname.startsWith("/asisten");
 
   return (
     <ShellContext.Provider value={shell}>
       <div className="flex min-h-dvh">
         <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-6 border-e border-separator-border bg-background-primary-default p-4 lg:flex">
-          <div className="flex items-center gap-3 px-2 pt-2">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-accent-500 text-caption-1-bold text-text-white">BYN</span>
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-body-semibold text-text-primary">BYN Jaya Perkasa</span>
-              <span className="truncate text-caption-1-regular text-text-secondary">Grosir minuman</span>
-            </div>
-          </div>
+          <Brand className="px-2 pt-2" />
           <Button leadingIcon={RiAddLine} onClick={() => shell.openNewOrder()} className="w-full">
             Pesanan baru
           </Button>
@@ -143,22 +144,13 @@ function ShellFrame({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      {!hideFab ? (
-        <button
-          type="button"
-          onClick={() => shell.openNewOrder()}
-          className="fixed end-4 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-30 flex h-14 items-center gap-2 rounded-full bg-accent-500 ps-4 pe-5 text-body-semibold text-text-white shadow-lg outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:ring-offset-2 lg:hidden"
-        >
-          <RiAddLine className="size-6" aria-hidden />
-          Pesanan
-        </button>
-      ) : null}
+      {!hideFab ? <QuickActions onNewOrder={() => shell.openNewOrder()} onAssistant={() => setChatOpen(true)} busy={chat.thinking} /> : null}
 
       <nav
         aria-label="Menu utama"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-separator-border bg-background-primary-default/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
-        <ul className="mx-auto grid max-w-lg grid-cols-6">
+        <ul className="mx-auto grid max-w-lg grid-cols-5">
           {NAV.filter((n) => n.mobile).map((item) => {
             const active = isActive(pathname, item.href);
             const Icon = active ? item.activeIcon : item.icon;
@@ -188,6 +180,8 @@ function ShellFrame({ children }: { children: ReactNode }) {
           })}
         </ul>
       </nav>
+
+      <AssistantSheet chat={chat} isOpen={chatOpen} onOpenChange={setChatOpen} />
 
       <NewOrderDrawer
         isOpen={newOrder.open}

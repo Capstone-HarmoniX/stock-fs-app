@@ -5,12 +5,11 @@ import { useState } from "react";
 import { RiAddLine, RiArchiveLine, RiDeleteBinLine, RiEditLine, RiInboxUnarchiveLine, RiPhoneLine, RiStore2Line, RiWallet3Line } from "@remixicon/react";
 import { useShell } from "@/components/app/app-shell";
 import { columnHelper, DataTable } from "@/components/app/data-table";
-import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Card, DetailSkeleton, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
-import { CustomerDrawer } from "@/components/screens/customers-screen";
+import { CustomerDrawer, StoreTypeChip } from "@/components/screens/customers-screen";
 import { PayDrawer } from "@/components/screens/payment-dialogs";
 import { ApiOrderStatusChip, ApiPaymentChip } from "@/components/screens/status";
 import { ApiError } from "@/lib/api/client";
@@ -44,7 +43,7 @@ export function StoreScreen({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Pelanggan" back="/pelanggan" />
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <DetailSkeleton />
       </div>
     );
   }
@@ -76,7 +75,8 @@ export function StoreScreen({ id }: { id: string }) {
 
       <Card className="flex flex-col gap-4">
         <div className="flex items-end justify-between gap-3">
-          <div className="flex flex-col">
+          <div className="flex flex-col items-start gap-1">
+            <StoreTypeChip type={s.type} />
             <span className="text-body-2-regular text-text-secondary">Sisa bon</span>
             <span className="text-title-1-semibold text-text-primary tabular-nums">{formatRupiah(owed)}</span>
           </div>
@@ -119,7 +119,7 @@ export function StoreScreen({ id }: { id: string }) {
         </ModalTrigger>
         {canDelete ? (
           <ModalTrigger>
-            <Button variant="ghost" size="small" leadingIcon={RiDeleteBinLine} className="text-text-error-primary">Hapus</Button>
+            <Button variant="secondary" size="small" leadingIcon={RiDeleteBinLine} className="text-text-error-primary">Hapus</Button>
             <AlertDialog
               title="Hapus pelanggan?"
               description={`${s.name} akan dihapus permanen dan tidak bisa dikembalikan.`}

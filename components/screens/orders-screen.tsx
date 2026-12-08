@@ -5,10 +5,9 @@ import { RiAddLine, RiFileList3Line, RiSearchLine, RiTruckLine } from "@remixico
 import { useRouter } from "next/navigation";
 import { useShell } from "@/components/app/app-shell";
 import { columnHelper, DataTable } from "@/components/app/data-table";
-import { EmptyState, PageHeader } from "@/components/app/ui";
+import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { Tab, TabList, Tabs } from "@/components/base/tabs/tabs";
 import { ApiOrderStatusChip, ApiPaymentChip } from "@/components/screens/status";
 import { listOrders, type ApiOrder, type OrderStatus } from "@/lib/api/orders";
@@ -94,9 +93,9 @@ export function OrdersScreen() {
       <SearchField aria-label="Cari toko" placeholder="Cari nama toko" value={query} onChange={setQuery} clearLabel="Hapus" icon={RiSearchLine} className="sm:max-w-xs" />
 
       {error ? (
-        <EmptyState icon={RiFileList3Line} title="Gagal memuat pesanan" description={error} action={<button type="button" onClick={refresh} className="text-body-medium text-accent-600">Coba lagi</button>} />
+        <EmptyState icon={RiFileList3Line} title="Gagal memuat pesanan" description={error} action={<button type="button" onClick={refresh} className="text-body-medium text-text-accent">Coba lagi</button>} />
       ) : loading && !data ? (
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <ListSkeleton />
       ) : (
         <DataTable
           key={tab}
