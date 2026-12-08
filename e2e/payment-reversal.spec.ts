@@ -1,10 +1,12 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+
+mkdirSync("e2e-site/assets", { recursive: true });
 
 type Envelope<T = Record<string, unknown>> = { responseCode: string; responseMessage: string; data: T };
 
 const calls: unknown[] = [];
-const save = () => writeFileSync("e2e/proof/reversal-api-calls.json", JSON.stringify(calls, null, 2));
+const save = () => writeFileSync("e2e-site/assets/reversal-api-calls.json", JSON.stringify(calls, null, 2));
 
 async function api<T>(page: Page, token: string, method: "POST" | "PATCH", path: string, body: unknown): Promise<T> {
   const res = await page.request.fetch(`/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` }, data: body });
@@ -54,7 +56,7 @@ test("owner reverses a wrong 'Lunas' and the order goes back to bon", async ({ p
 
   await page.goto(`/pesanan/${order.orderId}`);
   await expect(page.getByText("Lunas").first()).toBeVisible({ timeout: 20_000 });
-  await page.screenshot({ path: "e2e/proof/reversal-1-lunas.png", fullPage: true });
+  await page.screenshot({ path: "e2e-site/assets/reversal-1-lunas.png", fullPage: true });
 
   await page.getByRole("button", { name: "Batalkan lunas" }).click();
   const dialog = page.getByRole("dialog");
@@ -62,7 +64,7 @@ test("owner reverses a wrong 'Lunas' and the order goes back to bon", async ({ p
   await dialog.getByRole("button", { name: "Batalkan pembayaran" }).click();
   await expect(dialog.getByRole("alert")).toContainText("minimal 3 karakter");
   await dialog.getByLabel("Alasan").fill("Salah input, belum dibayar");
-  await page.screenshot({ path: "e2e/proof/reversal-2-dialog.png", fullPage: true });
+  await page.screenshot({ path: "e2e-site/assets/reversal-2-dialog.png", fullPage: true });
   await dialog.getByRole("button", { name: "Batalkan pembayaran" }).click();
   await expect(dialog).toBeHidden();
 
@@ -70,7 +72,7 @@ test("owner reverses a wrong 'Lunas' and the order goes back to bon", async ({ p
   await expect(page.getByText(/dibatalkan/i).first()).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: "Catat pembayaran bon" })).toBeVisible({ timeout: 20_000 });
-  await page.screenshot({ path: "e2e/proof/reversal-3-back-to-bon.png", fullPage: true });
+  await page.screenshot({ path: "e2e-site/assets/reversal-3-back-to-bon.png", fullPage: true });
 
   const reverses = calls.filter((c) => (c as { request: { path: string } }).request.path.endsWith("/payments/reverse"));
   expect(reverses).toHaveLength(1);

@@ -1,5 +1,7 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+
+mkdirSync("e2e-site/assets", { recursive: true });
 
 test("login redirects to the dashboard and the session survives", async ({ page }) => {
   // Record every auth API call: request payload + response (tokens shortened).
@@ -15,7 +17,7 @@ test("login redirects to the dashboard and the session survives", async ({ page 
       request: { method: req.method(), path: new URL(req.url()).pathname, authorization: auth ? `${auth.slice(0, 31)}…` : undefined, body: req.postData() ? JSON.parse(req.postData()!) : null },
       response: { status: res.status(), body: JSON.parse(JSON.stringify(JSON.parse(text), short)) },
     });
-    writeFileSync("e2e/proof/api-calls.json", JSON.stringify(calls, null, 2));
+    writeFileSync("e2e-site/assets/api-calls.json", JSON.stringify(calls, null, 2));
     await route.fulfill({ response: res, body: text });
   });
 
@@ -29,7 +31,7 @@ test("login redirects to the dashboard and the session survives", async ({ page 
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 });
   await page.waitForTimeout(4000); // give the session guard time to bounce us back if /auth/me failed
   await expect(page).not.toHaveURL(/\/login/);
-  await page.screenshot({ path: "e2e/proof/proof-dashboard.png", fullPage: true });
+  await page.screenshot({ path: "e2e-site/assets/proof-dashboard.png", fullPage: true });
 
   await page.goto("/pesanan"); // another dashboard page
   await page.waitForTimeout(3000);
@@ -37,5 +39,5 @@ test("login redirects to the dashboard and the session survives", async ({ page 
   await page.reload();
   await page.waitForTimeout(3000);
   await expect(page).toHaveURL(/\/pesanan/);
-  await page.screenshot({ path: "e2e/proof/proof-pesanan-after-reload.png", fullPage: true });
+  await page.screenshot({ path: "e2e-site/assets/proof-pesanan-after-reload.png", fullPage: true });
 });

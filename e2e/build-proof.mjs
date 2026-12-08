@@ -1,8 +1,8 @@
-/* node e2e/build-proof.mjs — inline the captured API calls into e2e/proof/index.html so it opens without a server. */
+/* node e2e/build-proof.mjs — inline the captured API calls into e2e-site/index.html so it opens without a server. */
 import { readFileSync, writeFileSync } from "node:fs";
 
-const dir = "e2e/proof";
-const read = (f) => JSON.parse(readFileSync(`${dir}/${f}`, "utf8"));
+const dir = "e2e-site";
+const read = (f) => JSON.parse(readFileSync(`${dir}/assets/${f}`, "utf8"));
 const data = { login: read("api-calls.json"), reversal: read("reversal-api-calls.json") };
 const json = JSON.stringify(data).replaceAll("<", "\\u003c");
 const html = readFileSync(`${dir}/index.html`, "utf8").replace(

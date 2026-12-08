@@ -10,7 +10,7 @@ export default defineConfig({
   timeout: 90_000,
   workers: 1,
   reporter: [["list"]],
-  outputDir: "e2e/results",
+  outputDir: "e2e-site/playwright",
   use: { baseURL: `http://localhost:${APP_PORT}`, video: "on", screenshot: "on", trace: "on" },
   webServer: [
     {
