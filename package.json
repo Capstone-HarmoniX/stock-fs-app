@@ -13,7 +13,9 @@
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx scripts/seed.ts",
     "user:create": "tsx scripts/create-user.ts",
-    "test:api": "tsx --test --test-concurrency=1 tests/api/*.test.mts"
+    "test:api": "tsx --test --test-concurrency=1 tests/api/*.test.mts",
+    "e2e:build": "NEXT_DIST_DIR=.next-e2e next build",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@internationalized/date": "^3.12.4",

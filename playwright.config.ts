@@ -15,16 +15,16 @@ export default defineConfig({
   webServer: [
     {
       command: "npx tsx e2e/db-server.ts",
-      port: DB_PORT,
+      wait: { stdout: /e2e db ready/ },
       reuseExistingServer: false,
       timeout: 120_000,
       env: { AUTH_JWT_SECRET: SECRET, E2E_DB_PORT: String(DB_PORT) },
     },
     {
-      command: `npx next dev -p ${APP_PORT}`,
+      command: `npx next start -p ${APP_PORT}`,
       url: `http://localhost:${APP_PORT}/login`,
       reuseExistingServer: false,
-      timeout: 180_000,
+      timeout: 60_000,
       env: {
         AUTH_JWT_SECRET: SECRET,
         DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${DB_PORT}/postgres`,
