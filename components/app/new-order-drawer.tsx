@@ -3,18 +3,18 @@
 import { useMemo, useState } from "react";
 import type { Key } from "react-aria-components";
 import { RiAddLine, RiErrorWarningLine, RiSearchLine, RiStore2Line } from "@remixicon/react";
+import { ProductRowsSkeleton } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { ComboBox, ComboBoxItem } from "@/components/base/combobox/combobox";
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from "@/components/base/drawer/drawer";
 import { NumberField } from "@/components/base/number-field/number-field";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
 import { ApiError } from "@/lib/api/client";
 import { createOrder, type PaymentMethod } from "@/lib/api/orders";
 import { listProducts } from "@/lib/api/products";
-import { createStore, listStores } from "@/lib/api/stores";
+import { createStore, listStores, type StoreType } from "@/lib/api/stores";
 import { useApi } from "@/lib/api/use-api";
 import { formatDate, formatDus, formatRupiah, nextDeliveryDays } from "@/lib/format";
 import { useIsDesktop } from "@/lib/use-media";
@@ -70,15 +70,18 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
     else if (storeId != null) setStoreId(null);
   }
 
+  const store = stores.find((s) => s.storeId === storeId);
+  const bonAllowed = store?.type === "agen";
+  const payMethod = method === "bon" && !bonAllowed ? null : method;
   const lines = products.filter((p) => (qty[p.productId] ?? 0) > 0);
   const totalDus = lines.reduce((s, p) => s + qty[p.productId], 0);
   const totalRp = lines.reduce((s, p) => s + qty[p.productId] * p.pricePerDusRp, 0);
   const shown = products.filter((p) => `${p.name} ${p.category}`.toLowerCase().includes(query.trim().toLowerCase()));
   const typedNewStore = storeQuery.trim() && !stores.some((s) => s.name.toLowerCase() === storeQuery.trim().toLowerCase());
 
-  async function addTypedStore() {
+  async function addTypedStore(type: StoreType) {
     try {
-      const created = await createStore({ name: storeQuery.trim(), area: "" });
+      const created = await createStore({ name: storeQuery.trim(), area: "", type });
       refreshStores();
       pickStore(created.storeId);
       toast.success("Toko ditambahkan", { description: created.name });
@@ -94,10 +97,9 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
       await createOrder({
         storeId: String(storeId ?? ""),
         scheduledDeliveryDate: day,
-        paymentMethod: method ?? (undefined as unknown as PaymentMethod),
+        paymentMethod: payMethod ?? (undefined as unknown as PaymentMethod),
         items: lines.map((p) => ({ productId: p.productId, qtyDus: qty[p.productId] })),
       });
-      const store = stores.find((s) => s.storeId === storeId);
       toast.success("Pesanan tersimpan", { description: `${store?.name} · ${formatDus(totalDus)} · kirim ${formatDate(day)}` });
       onSaved?.();
       onDone();
@@ -124,7 +126,7 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
               inputValue={storeQuery}
               onInputChange={typeStore}
               allowsCustomValue
-              emptyMessage="Toko belum ada"
+              allowsEmptyCollection={false}
               menuTrigger="focus"
             >
               {(s) => (
@@ -134,9 +136,14 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
               )}
             </ComboBox>
             {typedNewStore && !storeId ? (
-              <Button variant="secondary" size="small" leadingIcon={RiAddLine} onClick={addTypedStore} className="self-start">
-                Tambah toko “{storeQuery.trim()}”
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="small" leadingIcon={RiAddLine} onClick={() => addTypedStore("toko")}>
+                  Tambah “{storeQuery.trim()}” sebagai toko
+                </Button>
+                <Button variant="secondary" size="small" leadingIcon={RiAddLine} onClick={() => addTypedStore("agen")}>
+                  sebagai agen
+                </Button>
+              </div>
             ) : null}
           </div>
 
@@ -162,7 +169,7 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
               <SearchField aria-label="Cari produk" placeholder="Cari produk" value={query} onChange={setQuery} clearLabel="Hapus" size="small" icon={RiSearchLine} />
             ) : null}
             {!productsData ? (
-              <div className="flex justify-center py-8"><Spinner /></div>
+              <ProductRowsSkeleton />
             ) : (
               <ul className="flex flex-col divide-y divide-separator-border">
                 {shown.map((p) => {
@@ -197,13 +204,16 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
             <span className="text-body-medium text-text-primary">Pembayaran</span>
             <SegmentedControl
               aria-label="Metode pembayaran"
-              selectedKeys={method ? new Set<Key>([method]) : new Set<Key>()}
+              selectedKeys={payMethod ? new Set<Key>([payMethod]) : new Set<Key>()}
               onSelectionChange={(keys) => { const k = [...keys][0]; if (k) { setMethod(k as PaymentMethod); setError(null); } }}
-              className="w-full"
+              className="w-full border border-border-button-default"
             >
               <SegmentedControlItem id="cash" className="flex-1">Lunas (tunai)</SegmentedControlItem>
-              <SegmentedControlItem id="bon" className="flex-1">Bon</SegmentedControlItem>
+              <SegmentedControlItem id="bon" isDisabled={!bonAllowed} className="flex-1">Bon</SegmentedControlItem>
             </SegmentedControl>
+            {store && !bonAllowed ? (
+              <span className="text-body-2-regular text-text-secondary">Bon hanya untuk agen. {store.name} adalah toko, jadi bayar lunas.</span>
+            ) : null}
           </div>
 
           {error ? (
@@ -219,7 +229,7 @@ function NewOrderForm({ defaultStoreId, onDone, onSaved }: { defaultStoreId?: st
           <span className="text-body-2-regular text-text-secondary">{formatDus(totalDus)}</span>
           <span className="text-headline-semibold text-text-primary tabular-nums">{formatRupiah(totalRp)}</span>
         </div>
-        <Button onClick={save} disabled={lines.length === 0 || !storeId || !method || pending} className="h-11">
+        <Button onClick={save} disabled={lines.length === 0 || !storeId || !payMethod || pending} className="h-11">
           {pending ? "Menyimpan…" : "Simpan pesanan"}
         </Button>
       </DrawerFooter>

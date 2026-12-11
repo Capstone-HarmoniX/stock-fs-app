@@ -6,10 +6,9 @@ import { RiAddLine, RiArchiveLine, RiArrowDownLine, RiArrowUpLine, RiBox3Line, R
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
 import { columnHelper, DataTable } from "@/components/app/data-table";
-import { Card, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Card, DetailSkeleton, EmptyState, PageHeader, SectionTitle } from "@/components/app/ui";
 import { AdjustDrawer, ProductDrawer, StockInDrawer, StockOutDrawer } from "@/components/screens/stock-drawers";
 import { ApiError } from "@/lib/api/client";
 import { deleteProduct, getProduct, listMovements, setProductArchived, type ApiMovement } from "@/lib/api/products";
@@ -60,7 +59,7 @@ export function ProductScreen({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Produk" back="/stok" />
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <DetailSkeleton />
       </div>
     );
   }
@@ -145,7 +144,7 @@ export function ProductScreen({ id }: { id: string }) {
           />
         </ModalTrigger>
         <ModalTrigger>
-          <Button variant="ghost" size="small" leadingIcon={RiDeleteBinLine} className="text-text-error-primary">Hapus</Button>
+          <Button variant="secondary" size="small" leadingIcon={RiDeleteBinLine} className="text-text-error-primary">Hapus</Button>
           <AlertDialog
             title="Hapus produk?"
             description={`${p.name} dan seluruh riwayat stoknya akan dihapus permanen dan tidak bisa dikembalikan. Produk yang pernah masuk pesanan tidak bisa dihapus, arsipkan saja.`}

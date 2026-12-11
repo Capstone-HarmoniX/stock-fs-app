@@ -14,7 +14,7 @@ export function SalesChart({ data }: { data: WeekPoint[] }) {
     <div className="h-48 w-full" role="img" aria-label={`Penjualan per minggu: ${data.map((d) => `${d.label} ${formatRupiah(d.total)}`).join(", ")}`}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 320, height: 192 }}>
         <BarChart data={data} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
-          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--color-text-tertiary)", fontSize: 11 }} interval={0} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--color-text-primary)", fontSize: 11 }} interval={0} />
           <YAxis hide domain={[0, "auto"]} />
           <Tooltip
             cursor={{ fill: "var(--color-chart-cursor)" }}
@@ -27,10 +27,12 @@ export function SalesChart({ data }: { data: WeekPoint[] }) {
               color: "var(--color-text-primary)",
               fontSize: 13,
             }}
+            labelStyle={{ color: "var(--color-text-primary)" }}
+            itemStyle={{ color: "var(--color-text-primary)" }}
           />
           <Bar dataKey="total" radius={[6, 6, 6, 6]} maxBarSize={36} label={false}>
             {data.map((d) => (
-              <Cell key={d.label} fill={d.current ? "var(--color-chart-2-active)" : "var(--color-chart-neutral)"} />
+              <Cell key={d.label} fill={d.current ? "var(--color-chart-bar-current)" : "var(--color-chart-bar)"} />
             ))}
           </Bar>
         </BarChart>

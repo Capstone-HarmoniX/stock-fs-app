@@ -1,5 +1,7 @@
 /* Response envelope and error codes from the team contract (docs/API_CONTRACT.md §1–2). */
 
+import { logger } from "./logger";
+
 export const CODES = {
   OK: "00",
   EMPTY: "11",
@@ -17,6 +19,7 @@ export const CODES = {
   NO_CHANGE: "23",
   OVERPAY: "24",
   HAS_HISTORY: "25",
+  FORBIDDEN: "26",
   INTERNAL: "99",
 } as const;
 
@@ -39,6 +42,7 @@ const HTTP_FOR: Record<ResponseCode, number> = {
   "23": 400,
   "24": 400,
   "25": 409,
+  "26": 403,
   "99": 500,
 };
 
@@ -62,10 +66,36 @@ export function envelope(code: ResponseCode, message: string, data: unknown, htt
 
 export const ok = (data: unknown, message = "Data berhasil diambil.") => envelope(CODES.OK, message, data);
 
-export function errorResponse(err: unknown): Response {
+/** Where an error happened, for the log line. */
+export interface ErrorScope {
+  req?: Request;
+  userId?: string | null;
+}
+
+/** ApiErrors are expected outcomes (validation, not found, …) and go back to
+    the client unlogged. Anything else is a bug: logged with its stack, answered
+    with code 99. */
+export function errorResponse(err: unknown, scope: ErrorScope = {}): Response {
   if (err instanceof ApiError) return envelope(err.code, err.message, null, err.http);
-  console.error("[api] unexpected error", err);
+  logger.error({ err, ...requestFields(scope) }, "unexpected API error");
   return envelope(CODES.INTERNAL, "Kesalahan internal server.", null);
+}
+
+/** One line per API request: info for 2xx/3xx, warn for 4xx, error for 5xx. */
+export function logRequest(scope: ErrorScope, status: number, startedAt: number) {
+  const fields = { ...requestFields(scope), status, ms: Math.round(performance.now() - startedAt) };
+  const level = status >= 500 ? "error" : status >= 400 ? "warn" : "info";
+  logger[level](fields, `${fields.method} ${fields.path} ${status}`);
+}
+
+function requestFields({ req, userId }: ErrorScope) {
+  if (!req) return { userId };
+  // Path only: query strings can carry search terms and other user input.
+  let path = req.url;
+  try {
+    path = new URL(req.url).pathname;
+  } catch {}
+  return { method: req.method, path, userId };
 }
 
 /** Read a JSON body. Wrong Content-Type → 415, invalid JSON → 12. Empty body → {}. */

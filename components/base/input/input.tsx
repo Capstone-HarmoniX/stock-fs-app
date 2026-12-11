@@ -187,6 +187,8 @@ export function inputFieldClassName(
   return cx(
     inputStyles.field,
     hasAddon ? inputStyles.fieldWithAddonSize[size] : inputStyles.fieldSize[size],
+    // Idle: a visible border so the field reads as an input in both light and dark mode.
+    !isFocusWithin && !isDisabled && !isInvalid && "ring-border-button-default",
     // Hover: idle, no focus, no disabled, no invalid
     isHovered && !isFocusWithin && !isDisabled && !isInvalid && "ring-border-button-hover",
     // Focus wins over hover
@@ -254,6 +256,7 @@ export interface InputProps
       InputBaseProps,
       | "leadingIcon"
       | "trailingIcon"
+      | "trailingAddon"
       | "leadingAddon"
       | "fieldClassName"
       | "groupRef"
@@ -285,6 +288,7 @@ export function Input({
   inputDir,
   leadingIcon,
   trailingIcon,
+  trailingAddon,
   leadingAddon,
   fieldClassName,
   ref,
@@ -321,6 +325,7 @@ export function Input({
             placeholder={placeholder}
             leadingIcon={leadingIcon}
             trailingIcon={trailingIcon}
+            trailingAddon={trailingAddon}
             leadingAddon={leadingAddon}
             fieldClassName={fieldClassName}
           />

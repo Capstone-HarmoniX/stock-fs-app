@@ -4,12 +4,12 @@ import { useState } from "react";
 import { RiArrowGoBackLine, RiCheckLine, RiCloseLine, RiEditLine, RiFileList3Line, RiWallet3Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { EditOrderDrawer } from "@/components/app/edit-order-drawer";
-import { Card, EmptyState, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
+import { Card, DetailSkeleton, EmptyState, ListRow, PageHeader, SectionTitle } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
-import { Spinner } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
-import { DeliverDialog, PayDrawer } from "@/components/screens/payment-dialogs";
+import { useSession } from "@/components/app/session-guard";
+import { DeliverDialog, PayDrawer, ReversePaymentDialog } from "@/components/screens/payment-dialogs";
 import { ApiOrderStatusChip, ApiPaymentChip } from "@/components/screens/status";
 import { ApiError } from "@/lib/api/client";
 import { cancelOrder, getOrder, payOrder, reopenOrder, revertDelivery, settleOrder, type ApiOrderItem, type ApiOrderPayment } from "@/lib/api/orders";
@@ -24,16 +24,13 @@ const itemColumns = itemCol.columns([
   itemCol.accessor("subtotalRp", { header: "Subtotal", cell: (c) => <span className="text-body-semibold">{formatRupiah(c.getValue())}</span>, meta: { align: "end" } }),
 ]);
 
-const entryCol = columnHelper<ApiOrderPayment>();
-const entryColumns = entryCol.columns([
-  entryCol.accessor("paidDate", { header: "Tanggal", cell: (c) => formatDate(c.getValue()) }),
-  entryCol.accessor("amountRp", { header: "Jumlah", cell: (c) => formatRupiah(c.getValue()), meta: { align: "end" } }),
-]);
-
 export function OrderScreen({ id }: { id: string }) {
   const [delivering, setDelivering] = useState(false);
   const [paying, setPaying] = useState(false);
   const [editing, setEditing] = useState(false);
+  // Entry being reversed: a payment id, "all", or null (dialog closed).
+  const [reversing, setReversing] = useState<string | null>(null);
+  const { user } = useSession();
 
   const order = useApi((signal) => getOrder(id, signal), [id]);
 
@@ -41,7 +38,7 @@ export function OrderScreen({ id }: { id: string }) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Pesanan" back="/pesanan" />
-        <div className="flex justify-center py-16"><Spinner /></div>
+        <DetailSkeleton />
       </div>
     );
   }
@@ -61,6 +58,31 @@ export function OrderScreen({ id }: { id: string }) {
   const isBon = o.paymentMethod === "bon";
   // The bill exists from order time; it can be paid once not fully covered.
   const canPay = left > 0 && o.status !== "dibatalkan";
+  // Only the owner can undo a payment (e.g. a wrong "Lunas"); entries are kept as history.
+  const isOwner = user.role === "owner";
+  const canReverse = isOwner && o.status !== "dibatalkan" && o.paidRp > 0;
+
+  const entryCol = columnHelper<ApiOrderPayment>();
+  const entryColumns = entryCol.columns([
+    entryCol.accessor("paidDate", { header: "Tanggal", cell: (c) => formatDate(c.getValue()) }),
+    entryCol.accessor("amountRp", {
+      header: "Jumlah",
+      cell: (c) => (c.row.original.reversedAt ? <span className="text-text-tertiary line-through">{formatRupiah(c.getValue())}</span> : formatRupiah(c.getValue())),
+      meta: { align: "end" },
+    }),
+    entryCol.display({
+      id: "actions",
+      header: "",
+      cell: (c) =>
+        c.row.original.reversedAt ? (
+          <span className="text-caption-1-regular text-text-tertiary">Dibatalkan{c.row.original.reverseReason ? ` · ${c.row.original.reverseReason}` : ""}</span>
+        ) : canReverse ? (
+          <Button variant="ghost" size="small" onClick={() => setReversing(c.row.original.paymentId)}>Batalkan</Button>
+        ) : null,
+      meta: { align: "end" },
+    }),
+  ]);
+  const reversingEntry = o.payments.find((e) => e.paymentId === reversing);
 
   return (
     <div className="flex flex-col gap-5">
@@ -106,6 +128,11 @@ export function OrderScreen({ id }: { id: string }) {
             <Button variant="secondary" leadingIcon={RiEditLine} onClick={() => setEditing(true)} className="h-11">Ubah</Button>
             <Button leadingIcon={RiCheckLine} onClick={() => setDelivering(true)} className="col-span-2 h-11 sm:col-span-1">Tandai terkirim</Button>
           </div>
+        ) : null}
+        {canReverse ? (
+          <Button variant="ghost" size="small" leadingIcon={RiArrowGoBackLine} className="self-end" onClick={() => setReversing("all")}>
+            {o.paymentStatus === "lunas" ? "Batalkan lunas" : "Batalkan pembayaran"}
+          </Button>
         ) : null}
         {canPay ? (
           <Button leadingIcon={RiWallet3Line} onClick={() => setPaying(true)} className="h-11">Catat pembayaran bon</Button>
@@ -183,7 +210,11 @@ export function OrderScreen({ id }: { id: string }) {
           size="sm"
           defaultSort={[{ id: "paidDate", desc: true }]}
           empty={<p className="px-1 text-body-2-regular text-text-tertiary">Belum ada pembayaran.</p>}
-          mobile={(e) => ({ title: formatRupiah(e.amountRp), subtitle: formatDate(e.paidDate), trailing: <span className="text-caption-1-regular text-text-tertiary">diterima</span> })}
+          mobile={(e) => ({
+            title: e.reversedAt ? <span className="line-through text-text-tertiary">{formatRupiah(e.amountRp)}</span> : formatRupiah(e.amountRp),
+            subtitle: e.reversedAt ? `${formatDate(e.paidDate)} · dibatalkan${e.reverseReason ? ` (${e.reverseReason})` : ""}` : formatDate(e.paidDate),
+            trailing: e.reversedAt ? null : canReverse ? <Button variant="ghost" size="small" onClick={() => setReversing(e.paymentId)}>Batalkan</Button> : <span className="text-caption-1-regular text-text-tertiary">diterima</span>,
+          })}
         />
       </div>
 
@@ -192,6 +223,16 @@ export function OrderScreen({ id }: { id: string }) {
       <DeliverDialog orderId={id} customerName={o.customerName} totalDus={o.totalDus} totalRp={o.totalRp} paymentMethod={o.paymentMethod} isOpen={delivering} onOpenChange={setDelivering} onDelivered={refresh} />
       {o.status === "dipesan" ? (
         <EditOrderDrawer order={o} isOpen={editing} onOpenChange={setEditing} onSaved={refresh} />
+      ) : null}
+      {canReverse ? (
+        <ReversePaymentDialog
+          orderId={id}
+          paymentId={reversing && reversing !== "all" ? reversing : undefined}
+          summary={reversingEntry ? `${formatRupiah(reversingEntry.amountRp)} · ${formatDate(reversingEntry.paidDate)}` : `${o.customerName} · dibayar ${formatRupiah(o.paidRp)}`}
+          isOpen={reversing !== null}
+          onOpenChange={(open) => { if (!open) setReversing(null); }}
+          onReversed={refresh}
+        />
       ) : null}
       {canPay ? (
         <PayDrawer

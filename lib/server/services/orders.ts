@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, ilike, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { getDb, schema, withUser, type Executor, type Tx } from "@/lib/db";
 import { ApiError, CODES, badFormat, notFound, type Page } from "../http";
 import type { Ctx } from "../route";
@@ -20,8 +20,8 @@ export const PAYMENT_STATUSES = ["lunas", "bon"] as const;
 
 const totalRp = sql<number>`(select coalesce(sum(oi.qty_dus::bigint * oi.price_per_dus_rp), 0) from ${orderItems} oi where oi.order_id = "orders"."id")`.mapWith(Number);
 const totalDus = sql<number>`(select coalesce(sum(oi.qty_dus), 0) from ${orderItems} oi where oi.order_id = "orders"."id")`.mapWith(Number);
-const paidRp = sql<number>`(select coalesce(sum(e.amount_rp), 0) from ${paymentEntries} e where e.payment_id = "payments"."id")`.mapWith(Number);
-const remainingSql = sql`("payments"."amount_rp" - (select coalesce(sum(e.amount_rp), 0) from ${paymentEntries} e where e.payment_id = "payments"."id"))`;
+const paidRp = sql<number>`(select coalesce(sum(e.amount_rp), 0) from ${paymentEntries} e where e.payment_id = "payments"."id" and e.reversed_at is null)`.mapWith(Number);
+const remainingSql = sql`("payments"."amount_rp" - (select coalesce(sum(e.amount_rp), 0) from ${paymentEntries} e where e.payment_id = "payments"."id" and e.reversed_at is null))`;
 
 function orderQuery(db: Executor) {
   return db
@@ -159,10 +159,18 @@ export async function getOrder(id: string, db: Executor = getDb()) {
     itemsFor(db, [id]),
     db.select().from(paymentEntries).where(eq(paymentEntries.paymentId, row.paymentId)).orderBy(asc(paymentEntries.createdAt)),
   ]);
-  const ref = await userRefs(db, [row.createdBy, row.deliveredBy, row.cancelledBy, ...entries.map((e) => e.createdBy)]);
+  const ref = await userRefs(db, [row.createdBy, row.deliveredBy, row.cancelledBy, ...entries.flatMap((e) => [e.createdBy, e.reversedBy])]);
   return {
     ...orderDto(row, items),
-    payments: entries.map((e) => ({ paymentId: e.id, amountRp: e.amountRp, paidDate: e.paidDate, createdBy: ref(e.createdBy) })),
+    payments: entries.map((e) => ({
+      paymentId: e.id,
+      amountRp: e.amountRp,
+      paidDate: e.paidDate,
+      createdBy: ref(e.createdBy),
+      reversedAt: jakartaIso(e.reversedAt),
+      reversedBy: ref(e.reversedBy),
+      reverseReason: e.reverseReason,
+    })),
     deliveredAt: jakartaIso(row.deliveredAt),
     cancelledAt: jakartaIso(row.cancelledAt),
     createdBy: ref(row.createdBy),
@@ -380,7 +388,7 @@ export async function updateOrder(ctx: Ctx, orderId: string, patch: OrderPatch) 
         .from(payments)
         .where(eq(payments.orderId, orderId))
         .for("update");
-      const entries = await tx.select({ id: paymentEntries.id, amountRp: paymentEntries.amountRp }).from(paymentEntries).where(eq(paymentEntries.paymentId, pay.id));
+      const entries = await tx.select({ id: paymentEntries.id, amountRp: paymentEntries.amountRp }).from(paymentEntries).where(and(eq(paymentEntries.paymentId, pay.id), isNull(paymentEntries.reversedAt)));
       const paid = entries.reduce((s, e) => s + e.amountRp, 0);
 
       if (pay.method === "cash" && entries.length === 1) {

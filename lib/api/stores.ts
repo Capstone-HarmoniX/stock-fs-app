@@ -2,6 +2,9 @@
 
 import { api } from "./client";
 
+/** toko pays cash only; agen may take bon (contract v1.5). */
+export type StoreType = "toko" | "agen";
+
 /** Store as returned by GET /stores and /stores/{id} (contract T1/T2, +archived in v1.4). */
 export interface ApiStore {
   storeId: string;
@@ -10,6 +13,7 @@ export interface ApiStore {
   area: string;
   phone: string | null;
   notes: string | null;
+  type: StoreType;
   outstandingRp: number;
   openBonCount: number;
   oldestBonDays: number;
@@ -49,6 +53,7 @@ export interface StoreInput {
   area?: string;
   phone?: string | null;
   notes?: string | null;
+  type?: StoreType;
 }
 
 export function createStore(body: StoreInput) {

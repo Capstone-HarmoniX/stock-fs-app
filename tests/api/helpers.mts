@@ -12,15 +12,18 @@ const TEST_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@
 const JWT_SECRET = "test-jwt-secret-at-least-32-characters-long";
 
 process.env.DATABASE_URL = TEST_URL;
-process.env.SUPABASE_JWT_SECRET = JWT_SECRET;
-process.env.DATABASE_POOL_MAX = "10";
+process.env.AUTH_JWT_SECRET = JWT_SECRET;
+process.env.DATABASE_POOL_MAX ??= "10";
+process.env.LOG_LEVEL ??= "silent";
 delete process.env.AI_SERVICE_URL;
 
 let prepared: Promise<void> | undefined;
 
-/** Create the test DB once per process, install the Supabase stub and run migrations. */
+/** Create the test DB once per process, install the role stub and run migrations. */
 export function prepareDatabase(): Promise<void> {
   prepared ??= (async () => {
+    // TEST_DB_PREPARED=1: the database is already migrated (e.g. the PGlite server from e2e/db-server.ts).
+    if (process.env.TEST_DB_PREPARED) return;
     const url = new URL(TEST_URL);
     const dbName = url.pathname.slice(1);
     const admin = postgres({ host: url.hostname, port: Number(url.port), username: url.username, password: url.password, database: "postgres", onnotice: () => {} });
@@ -40,19 +43,15 @@ export function prepareDatabase(): Promise<void> {
 }
 
 export async function createUser(username: string): Promise<string> {
-  const { getDb } = await import("@/lib/db");
-  const { sql } = await import("drizzle-orm");
-  const db = getDb();
-  await db.execute(sql`insert into auth.users (email, raw_user_meta_data) values (${`${username}@test.local`}, ${JSON.stringify({ username, name: username })}::jsonb)`);
-  const [row] = await db.execute<{ id: string }>(sql`select id from public.profiles where username = ${username}`);
-  return row.id;
+  const { upsertUser } = await import("@/lib/server/auth");
+  return upsertUser({ username, password: "password-for-tests", name: username });
 }
 
-export function tokenFor(userId: string, expiresIn = "1h"): Promise<string> {
-  return new SignJWT({ role: "authenticated" })
+export function tokenFor(userId: string, expiresIn = "1h", typ = "access"): Promise<string> {
+  return new SignJWT({ typ })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
-    .setAudience("authenticated")
+    .setIssuer("byn-api")
     .setIssuedAt()
     .setExpirationTime(expiresIn)
     .sign(new TextEncoder().encode(JWT_SECRET));

@@ -17,7 +17,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { authUsers } from "drizzle-orm/supabase";
 
 /* Design: docs/DB_SCHEMA.md (v3). Triggers, views and RLS live in the custom
    migration drizzle/0001_*.sql because drizzle-kit does not generate them. */
@@ -53,9 +52,11 @@ const jakartaToday = sql`(now() at time zone 'Asia/Jakarta')::date`;
 export const profiles = pgTable(
   "profiles",
   {
-    id: uuid("id").primaryKey().references(() => authUsers.id, { onDelete: "cascade" }),
+    id: uuid("id").primaryKey().defaultRandom(),
     username: text("username").notNull(),
     name: text("name").notNull().default(""),
+    /** scrypt hash ("scrypt$<salt>$<hash>"); null = account cannot log in. */
+    passwordHash: text("password_hash"),
     role: userRole("role").notNull().default("owner"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -233,6 +234,10 @@ export const paymentEntries = pgTable(
     paidDate: day("paid_date").notNull().default(jakartaToday),
     createdBy: userRef("created_by"),
     createdAt: createdAt(),
+    /** Set when the owner reverses the entry; reversed entries no longer count as paid. */
+    reversedAt: ts("reversed_at"),
+    reversedBy: userRef("reversed_by"),
+    reverseReason: text("reverse_reason"),
   },
   (t) => [index("payment_entries_payment_idx").on(t.paymentId), check("payment_entries_amount_positive", sql`${t.amountRp} > 0`)],
 );

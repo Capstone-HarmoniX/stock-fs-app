@@ -76,6 +76,7 @@ drizzle/0003_*.sql         generated: stores.type (toko / agen), existing stores
 - **Money**: `payment_entries` has a DB trigger that rejects overpaying or paying a voided (cancelled) bill, as a backstop behind the API checks.
 - **RLS is on with no policies**: Supabase's auto REST API can't read or write the tables with the anon key. Only the server's DB connection can.
 - **AI service**: called only from the server with `X-API-Key`, with timeouts of 15 s (prediction) and 30 s (chat). Store names are sent as `TOKO-001`… and mapped back. Failures come back to the FE as code 19.
+- **Logs**: every API request writes one pino line from the `authed` / `open` wrappers: method, path (no query string), status, duration in ms, user id. Level follows the status: info (2xx), warn (4xx), error (5xx, with the stack). `LOG_LEVEL=warn` shows only problems; `LOG_PRETTY=false` gives JSON in development. Bodies and tokens are never logged. The API tests default to `LOG_LEVEL=silent`.
 - **Cache Components** is on in this app: handlers read the auth header first, so they always run per request. The wrappers call `unstable_rethrow` so Next's internal signals are never swallowed.
 
 ## 7. Adding an endpoint
