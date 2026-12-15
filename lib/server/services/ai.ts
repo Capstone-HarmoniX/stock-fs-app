@@ -5,6 +5,7 @@ import { logger } from "../logger";
 import type { Ctx } from "../route";
 import { addDays, jakartaIso } from "../time";
 import { allProducts } from "./catalog";
+import { maskStores, namedProducts } from "./chat-mentions";
 import { num, today } from "./common";
 
 /* Backend ↔ AI service (team contract §4). The browser never calls the AI
@@ -144,27 +145,47 @@ const TOPICS = {
   sales: /\b(jual|laku|laris|terjual|penjualan|omzet|omset|kirim|pesan)/i,
 };
 
-/** Only the data the question needs; everything when no topic matches. */
-async function buildContext(ctx: Ctx, question: string) {
+/** The AI service rejects the whole request when a context list is longer than this. */
+const MAX_CONTEXT_ITEMS = 50;
+
+type ContextProduct = Awaited<ReturnType<typeof allProducts>>[number];
+
+/** The products the question names, or else as many as fit: active before
+    archived, then the furthest below their minimum stock. */
+function stockContext(list: ContextProduct[], question: string) {
+  const named = namedProducts(question, list);
+  const ranked = (named.length ? named : list).toSorted(
+    (a, b) => Number(a.archived) - Number(b.archived) || a.stockDus - a.minStockDus - (b.stockDus - b.minStockDus),
+  );
+  return ranked.slice(0, MAX_CONTEXT_ITEMS).map((p) => ({
+    productId: p.productId,
+    productName: p.name,
+    stockDus: Math.max(0, p.stockDus),
+    minStockDus: p.minStockDus,
+  }));
+}
+
+/** Only the data the question needs; everything when no topic matches.
+    Store names in the question leave as codes; `refs` maps them back. */
+async function buildContext(ctx: Ctx, rawQuestion: string) {
   const db = getDb();
+  const [productList, storeList] = await Promise.all([
+    allProducts(db),
+    db.select({ code: stores.code, name: stores.name }).from(stores),
+  ]);
+  const { question, codes: askedStores } = maskStores(rawQuestion, storeList, productList);
+  const refs = new Map(storeList.map((s) => [s.code, s.name]));
   const wanted = Object.fromEntries(Object.entries(TOPICS).map(([k, re]) => [k, re.test(question)])) as Record<keyof typeof TOPICS, boolean>;
   const all = !wanted.receivables && !wanted.stock && !wanted.sales;
   const context: Record<string, unknown> = {};
-  const refs = new Map<string, string>();
 
   if (all || wanted.stock) {
-    context.stock = (await allProducts(db)).map((p) => ({
-      productId: p.productId,
-      productName: p.name,
-      stockDus: p.stockDus,
-      minStockDus: p.minStockDus,
-    }));
+    context.stock = stockContext(productList, question);
   }
   if (all || wanted.receivables) {
     const rows = await db
       .select({
         code: stores.code,
-        name: stores.name,
         totalBonRp: sql<number>`sum(${paymentBalances.remainingRp})`.mapWith(Number),
         oldestBonDate: sql<string>`min(${orders.orderDate})`,
       })
@@ -174,8 +195,13 @@ async function buildContext(ctx: Ctx, question: string) {
       .where(sql`${paymentBalances.remainingRp} > 0`)
       .groupBy(stores.id)
       .orderBy(desc(sql`sum(${paymentBalances.remainingRp})`));
-    for (const r of rows) refs.set(r.code, r.name);
-    context.receivables = rows.map((r) => ({ customerRef: r.code, totalBonRp: r.totalBonRp, oldestBonDate: String(r.oldestBonDate) }));
+    const receivables = rows.map((r) => ({ customerRef: r.code, totalBonRp: r.totalBonRp, oldestBonDate: String(r.oldestBonDate) }));
+    // A named store always goes along, first. Without bon it is sent as Rp0, so
+    // the AI answers "no bon" instead of "no data" (the date is a required field).
+    const asked = askedStores.map(
+      (code) => receivables.find((r) => r.customerRef === code) ?? { customerRef: code, totalBonRp: 0, oldestBonDate: today(ctx) },
+    );
+    context.receivables = [...asked, ...receivables.filter((r) => !askedStores.includes(r.customerRef))].slice(0, MAX_CONTEXT_ITEMS);
   }
   if (all || wanted.sales) {
     const periodEnd = today(ctx);
@@ -194,7 +220,7 @@ async function buildContext(ctx: Ctx, question: string) {
       topProducts: rows.slice(0, 5),
     };
   }
-  return { context, refs };
+  return { question, context, refs };
 }
 
 async function ownSession(userId: string, sessionId: string) {
@@ -209,12 +235,12 @@ async function ownSession(userId: string, sessionId: string) {
 export async function askAssistant(ctx: Ctx, userId: string, question: string, sessionId?: string) {
   const db = getDb();
   if (sessionId) await ownSession(userId, sessionId);
-  const { context, refs } = await buildContext(ctx, question);
+  const { question: aiQuestion, context, refs } = await buildContext(ctx, question);
 
   const id = sessionId ?? crypto.randomUUID();
   const data = await callAi<{ answer: string; intent: string; answerType: string }>(
     "api/v1/chat",
-    { sessionId: id, question, context },
+    { sessionId: id, question: aiQuestion, context },
     30_000,
   );
 
