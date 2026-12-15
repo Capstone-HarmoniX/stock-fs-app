@@ -230,6 +230,7 @@ Codes: 00, 12, 18, 19, 99.
 ### 3.14 `POST /chat`
 Request: `sessionId` (uuid, optional), `question` string(500) *.
 Backend picks the context the question needs (stock, receivables, sales summary), sends store names as `customerRef` (`TOKO-001`…), calls AI 4.3 (timeout 30 s), swaps codes back to store names, stores the Q&A.
+The AI service accepts at most 50 entries per list, so the backend sends the products named in the question, or else the 50 lowest against their minimum stock (negative stock as 0), and the 50 largest receivables. Store names typed in the question are sent as codes too; a named store without bon is sent with `totalBonRp` 0.
 Return: `sessionId`, `answer`, `intent`, `answerType`, `createdAt`. Codes: 00, 11, 18, 19, 99.
 
 ### 3.15 `GET /chat/history`

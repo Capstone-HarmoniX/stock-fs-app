@@ -38,7 +38,7 @@ const chat = await import("@/app/api/v1/chat/route");
 const chatHistory = await import("@/app/api/v1/chat/history/route");
 const audit = await import("@/app/api/v1/audit-log/route");
 const { wipeBusinessData, runSeed } = await import("@/lib/server/seed");
-const { getDb } = await import("@/lib/db");
+const { getDb, schema } = await import("@/lib/db");
 
 let token: string;
 let ownerId: string;
@@ -671,6 +671,94 @@ describe("AI: predictions & chat", () => {
       const other = await tokenFor(await createUser("staff1"));
       assert.equal((await call(chatHistory.GET, { token: other, query: { sessionId: r.data.sessionId } })).code, "13");
       assert.equal((await call(chat.POST, { token, body: { question: "" } })).code, "11");
+    } finally {
+      await ai.close();
+      delete process.env.AI_SERVICE_URL;
+    }
+  });
+
+  // The AI service answers 400 to more than 50 entries per list or to a negative stock.
+  it("chat keeps the stock context within the AI service limits", async () => {
+    const db = getDb();
+    const [cat] = await db.insert(schema.categories).values({ name: "Uji Batas AI" }).returning();
+    const rows = await db
+      .insert(schema.products)
+      .values([
+        ...Array.from({ length: 55 }, (_, i) => ({ name: `Batas Uji ${i}`, categoryId: cat.id, pricePerDusRp: 1000, minStockDus: 1000 })),
+        { name: "Kelapa Murni Segar", categoryId: cat.id, pricePerDusRp: 1000, minStockDus: 0 },
+        { name: "Produk Lama", categoryId: cat.id, pricePerDusRp: 1000, minStockDus: 9999, archived: true },
+      ])
+      .returning();
+    const idOf = (name: string) => rows.find((r) => r.name === name)!.id;
+    await db.insert(schema.stockMovements).values([
+      { productId: idOf("Batas Uji 0"), type: "adjust", qtyDus: -3, note: "uji" },
+      { productId: idOf("Kelapa Murni Segar"), type: "in", qtyDus: 5000 },
+    ]);
+
+    const ai = await startFakeAi((_path, body) => aiOk({ sessionId: body.sessionId, answer: "ok", intent: "stok", answerType: "data", generatedAt: "2026-11-18T10:05:00+07:00" }));
+    process.env.AI_SERVICE_URL = ai.url;
+    try {
+      const ask = async (question: string) => {
+        const r = await call(chat.POST, { token, body: { question } });
+        assert.equal(r.code, "00", r.message);
+        return ai.calls.at(-1)!.body.context.stock as { productName: string; stockDus: number }[];
+      };
+      const low = await ask("Stok apa yang menipis?");
+      assert.equal(low.length, 50);
+      assert.equal(low[0].productName, "Batas Uji 0", "lowest stock comes first");
+      assert.equal(low[0].stockDus, 0, "negative stock is sent as 0");
+      assert.ok(!low.some((p) => p.productName === "Produk Lama"), "archived products do not take a place");
+      assert.ok(!low.some((p) => p.productName === "Kelapa Murni Segar"));
+
+      const named = await ask("Stok kelapa murni segar tinggal berapa?");
+      assert.deepEqual(named.map((p) => p.productName), ["Kelapa Murni Segar"], "only the product named in the question is sent");
+    } finally {
+      await ai.close();
+      delete process.env.AI_SERVICE_URL;
+    }
+  });
+
+  it("chat sends only the 50 largest receivables", async () => {
+    const productId = (await call(products.GET, { token, query: { search: "Kelapa Murni Segar" } })).data.items[0].productId;
+    for (let i = 1; i <= 51; i++) {
+      const s = await call(stores.POST, { token, body: { name: `Agen Batas ${i}`, phone: `0812000${String(i).padStart(4, "0")}`, area: "Uji", type: "agen" } });
+      assert.equal(s.code, "00", s.message);
+      const o = await call(orders.POST, { token, body: { storeId: s.data.storeId, orderDate: "2026-11-25", paymentMethod: "bon", items: [{ productId, qtyDus: 100 + i }] } });
+      assert.equal(o.code, "00", o.message);
+    }
+    const ai = await startFakeAi((_path, body) => aiOk({ sessionId: body.sessionId, answer: "ok", intent: "pembayaran", answerType: "data", generatedAt: "2026-11-18T10:05:00+07:00" }));
+    process.env.AI_SERVICE_URL = ai.url;
+    try {
+      assert.equal((await call(chat.POST, { token, body: { question: "Toko mana yang masih bon?" } })).code, "00");
+      const sent = ai.calls[0].body.context.receivables.map((r: { totalBonRp: number }) => r.totalBonRp);
+      assert.equal(sent.length, 50);
+      assert.deepEqual(sent, [...sent].sort((a: number, b: number) => b - a));
+    } finally {
+      await ai.close();
+      delete process.env.AI_SERVICE_URL;
+    }
+  });
+
+  it("chat hides store names in the question and answers for a store without bon", async () => {
+    const s = await call(stores.POST, { token, body: { name: "Warung Cempaka Wangi", phone: "081299990001", area: "Uji", type: "toko" } });
+    assert.equal(s.code, "00", s.message);
+    const ai = await startFakeAi((_path, body) =>
+      aiOk({ sessionId: body.sessionId, answer: `Tidak ada bon tersisa untuk ${body.question.match(/TOKO-\d+/)?.[0]}.`, intent: "pembayaran", answerType: "data", generatedAt: "2026-11-18T10:05:00+07:00" }),
+    );
+    process.env.AI_SERVICE_URL = ai.url;
+    try {
+      const question = "Bon Warung Cempaka Wangi berapa?";
+      const r = await call(chat.POST, { token, body: { question } });
+      assert.equal(r.code, "00", r.message);
+      assert.equal(r.data.answer, "Tidak ada bon tersisa untuk Warung Cempaka Wangi.");
+      const sent = ai.calls[0].body;
+      assert.ok(!/cempaka/i.test(JSON.stringify(sent)), "the typed store name never reaches the AI service");
+      const code = sent.question.match(/TOKO-\d+/)[0];
+      assert.equal(sent.context.receivables.length, 50);
+      assert.equal(sent.context.receivables[0].customerRef, code, "a named store is sent even when over 50 others owe more");
+      assert.equal(sent.context.receivables[0].totalBonRp, 0);
+      const h = await call(chatHistory.GET, { token, query: { sessionId: r.data.sessionId } });
+      assert.equal(h.data.items[0].question, question, "history keeps what the user typed");
     } finally {
       await ai.close();
       delete process.env.AI_SERVICE_URL;
