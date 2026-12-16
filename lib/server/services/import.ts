@@ -1,14 +1,16 @@
+import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
-import { eq, sql } from "drizzle-orm";
-import { getDb, schema, withUser } from "@/lib/db";
-import { ApiError, CODES } from "../http";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { getDb, schema, withUser, type Executor, type Tx } from "@/lib/db";
+import { ApiError, CODES, notFound } from "../http";
 import type { Ctx } from "../route";
-import { findOrCreateCategory } from "./catalog";
-import { today } from "./common";
-import { findOrCreateStore, normalizePhone, type StoreType } from "./stores";
+import { presignUpload, readUpload, UPLOAD_URL_TTL_SECONDS } from "../storage";
+import { addDays, jakartaIso } from "../time";
+import { rethrowDuplicate, today } from "./common";
+import { normalizePhone, type StoreType } from "./stores";
 import type { PaymentMethod } from "./orders";
 
-const { products, productStock, stockMovements, stores, orders, orderItems, payments, paymentEntries } = schema;
+const { categories, imports, products, productStock, stockMovements, stores, orders, orderItems, payments, paymentEntries } = schema;
 
 /* ------------------------------------------------------------------ types */
 
@@ -36,7 +38,6 @@ export interface CleanProductRow {
   pricePerDusRp: number;
   initialStockDus: number;
   minStockDus: number;
-  mode: "create" | "add_stock";
 }
 
 export interface CleanStoreRow {
@@ -59,22 +60,18 @@ export interface CleanOrderRow {
   scheduledDeliveryDate: string | null;
 }
 
-export type CleanRowMap = {
-  products: CleanProductRow;
-  stores: CleanStoreRow;
-  orders: CleanOrderRow;
-};
-
-export interface ImportPreviewResult<E extends ImportEntity = ImportEntity> {
-  entity: E;
+export interface ImportPreviewResult {
+  importId: string;
+  entity: ImportEntity;
   fileName: string;
   totalRows: number;
   validCount: number;
   warningCount: number;
   droppedCount: number;
   hasIssues: boolean;
+  /** When this exact file was last saved, if ever. */
+  previouslyImportedAt: string | null;
   rows: PreviewRow[];
-  cleanRows: CleanRowMap[E][];
 }
 
 export interface ImportCommitResult {
@@ -90,8 +87,15 @@ export interface ImportCommitResult {
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 2000;
+/** Postgres integer. */
+const MAX_INT = 2_147_483_647;
+/** Stock is a sum of movements in a Postgres integer, so one row stays well below it. */
+const MAX_QTY = 1_000_000;
 const NULL_TOKENS = new Set(["", "null", "n/a", "na", "none", "undefined", "-", "–", "—"]);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const TODAY = "{today}";
+const DELIVERY = "{delivery}";
 
 interface TemplateColumn {
   key: string;
@@ -134,8 +138,8 @@ const TEMPLATES: Record<ImportEntity, { sheetName: string; fileName: string; col
       { key: "nama_produk", header: "nama_produk", required: true, width: 26, note: "Wajib, harus sudah ada di Stok", example: ["Air Mineral Gelas 240 ml", "Teh Botol 350 ml"] },
       { key: "jumlah_dus", header: "jumlah_dus", required: true, width: 14, note: "Wajib, angka > 0", example: [5, 3] },
       { key: "metode_bayar", header: "metode_bayar", required: true, width: 15, note: "Wajib: cash / bon (bon khusus agen)", example: ["cash", "cash"] },
-      { key: "tanggal_pesan", header: "tanggal_pesan", required: false, width: 16, note: "Opsional (YYYY-MM-DD, default hari ini)", example: ["2026-05-01", "2026-05-01"] },
-      { key: "tanggal_kirim", header: "tanggal_kirim", required: false, width: 16, note: "Opsional (YYYY-MM-DD, >= tanggal_pesan)", example: ["2026-05-02", "2026-05-02"] },
+      { key: "tanggal_pesan", header: "tanggal_pesan", required: false, width: 16, note: "Opsional (YYYY-MM-DD, default hari ini)", example: [TODAY, TODAY] },
+      { key: "tanggal_kirim", header: "tanggal_kirim", required: false, width: 16, note: "Opsional (YYYY-MM-DD, >= tanggal_pesan)", example: [DELIVERY, DELIVERY] },
     ],
   },
 };
@@ -256,8 +260,14 @@ const HEADER_ALIASES: Record<ImportEntity, Record<string, string>> = {
 export async function generateTemplate(
   entity: ImportEntity,
   format: "xlsx" | "csv",
+  orderDate: string,
 ): Promise<{ body: Uint8Array; contentType: string; fileName: string }> {
   const spec = TEMPLATES[entity];
+  const example = (c: TemplateColumn, i: number) => {
+    const value = c.example[i] ?? "";
+    if (value === TODAY) return orderDate;
+    return value === DELIVERY ? addDays(orderDate, 1) : value;
+  };
   if (format === "csv") {
     const headerLine = spec.columns.map((c) => c.header).join(",");
     const rowCount = spec.columns[0].example.length;
@@ -266,7 +276,7 @@ export async function generateTemplate(
       lines.push(
         spec.columns
           .map((c) => {
-            const val = String(c.example[i] ?? "");
+            const val = String(example(c, i));
             return /[",\n\r]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val;
           })
           .join(","),
@@ -290,7 +300,7 @@ export async function generateTemplate(
   const rowCount = spec.columns[0].example.length;
   for (let i = 0; i < rowCount; i++) {
     const obj: Record<string, string | number> = {};
-    for (const c of spec.columns) obj[c.key] = c.example[i] ?? "";
+    for (const c of spec.columns) obj[c.key] = example(c, i);
     ws.addRow(obj);
   }
 
@@ -327,10 +337,7 @@ function normalizeHeader(raw: string): string {
 function cleanCellValue(raw: unknown): string {
   if (raw === null || raw === undefined) return "";
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-    const y = raw.getFullYear();
-    const m = String(raw.getMonth() + 1).padStart(2, "0");
-    const d = String(raw.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+    return raw.toISOString().slice(0, 10);
   }
   if (typeof raw === "object") {
     const obj = raw as { text?: unknown; result?: unknown; richText?: { text: string }[] };
@@ -346,15 +353,21 @@ function isNullish(value: string | undefined): boolean {
   return NULL_TOKENS.has(value.trim().toLowerCase());
 }
 
+interface ParsedCells {
+  rowNumber: number;
+  cells: string[];
+}
+
 /** RFC-4180 CSV parser with automatic delimiter detection (`,` vs `;`). */
-function parseCsvMatrix(text: string): string[][] {
+function parseCsvMatrix(text: string): ParsedCells[] {
   const clean = text.replace(/^\uFEFF/, "");
   const firstLine = clean.split(/\r?\n/, 1)[0] ?? "";
   const commas = (firstLine.match(/,/g) ?? []).length;
   const semis = (firstLine.match(/;/g) ?? []).length;
   const delim = semis > commas ? ";" : ",";
 
-  const rows: string[][] = [];
+  const rows: ParsedCells[] = [];
+  let rowNumber = 1;
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
@@ -382,7 +395,8 @@ function parseCsvMatrix(text: string): string[][] {
     } else if (ch === "\r" || ch === "\n") {
       if (ch === "\r" && clean[i + 1] === "\n") i++;
       row.push(field.trim());
-      if (row.some((cell) => cell !== "")) rows.push(row);
+      if (row.some((cell) => cell !== "")) rows.push({ rowNumber, cells: row });
+      rowNumber++;
       row = [];
       field = "";
     } else {
@@ -390,7 +404,7 @@ function parseCsvMatrix(text: string): string[][] {
     }
   }
   row.push(field.trim());
-  if (row.some((cell) => cell !== "")) rows.push(row);
+  if (row.some((cell) => cell !== "")) rows.push({ rowNumber, cells: row });
   return rows;
 }
 
@@ -399,26 +413,22 @@ interface ParsedRow {
   fields: Record<string, string>;
 }
 
-async function parseUploadedFile(entity: ImportEntity, file: File): Promise<ParsedRow[]> {
-  if (file.size === 0) throw new ApiError(CODES.EMPTY, "File kosong.");
-  if (file.size > MAX_FILE_BYTES) throw new ApiError(CODES.FORMAT, "Ukuran file maksimal 5 MB.");
+function extensionOf(fileName: string): "csv" | "xlsx" {
+  const ext = fileName.split(".").pop()?.toLowerCase();
+  if (ext !== "csv" && ext !== "xlsx") throw new ApiError(CODES.FORMAT, "Format file harus .csv atau .xlsx.");
+  return ext;
+}
 
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (ext !== "csv" && ext !== "xlsx") {
-    throw new ApiError(CODES.FORMAT, "Format file harus .csv atau .xlsx.");
-  }
+async function parseFile(entity: ImportEntity, fileName: string, bytes: Uint8Array<ArrayBuffer>): Promise<ParsedRow[]> {
+  if (bytes.byteLength === 0) throw new ApiError(CODES.EMPTY, "File kosong.");
 
-  let matrix: { rowNumber: number; cells: string[] }[] = [];
-
-  if (ext === "csv") {
-    const text = await file.text();
-    const rawRows = parseCsvMatrix(text);
-    matrix = rawRows.map((cells, idx) => ({ rowNumber: idx + 1, cells }));
+  let matrix: ParsedCells[] = [];
+  if (extensionOf(fileName) === "csv") {
+    matrix = parseCsvMatrix(new TextDecoder().decode(bytes));
   } else {
     const wb = new ExcelJS.Workbook();
     try {
-      const ab = await file.arrayBuffer();
-      await wb.xlsx.load(ab);
+      await wb.xlsx.load(bytes.buffer);
     } catch {
       throw new ApiError(CODES.FORMAT, "File Excel (.xlsx) tidak dapat dibaca. Pastikan file tidak rusak.");
     }
@@ -523,19 +533,37 @@ function keyOf(s: string): string {
 
 /* ----------------------------------------------------------- preprocess */
 
-async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: PreviewRow[]; clean: CleanProductRow[] }> {
-  const db = getDb();
+/** Values in the file that an existing product keeps its own version of. */
+function ignoredValues(
+  row: CleanProductRow,
+  kept: { category: string; pricePerDusRp: number; minStockDus: number },
+  hasMinStock: boolean,
+): string[] {
+  const rp = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
+  const diff: string[] = [];
+  if (row.pricePerDusRp !== kept.pricePerDusRp) diff.push(`harga ${rp(row.pricePerDusRp)} (tetap ${rp(kept.pricePerDusRp)})`);
+  if (keyOf(row.category) !== keyOf(kept.category)) diff.push(`kategori ${row.category} (tetap ${kept.category})`);
+  if (hasMinStock && row.minStockDus !== kept.minStockDus) diff.push(`stok minimum ${row.minStockDus} (tetap ${kept.minStockDus})`);
+  return diff.length ? [`Diabaikan dari file: ${diff.join(", ")}`] : [];
+}
+
+async function preprocessProducts(db: Executor, rows: ParsedRow[]): Promise<{ preview: PreviewRow[]; clean: CleanProductRow[] }> {
   const existingRows = await db
     .select({
       id: products.id,
       name: products.name,
+      category: categories.name,
+      pricePerDusRp: products.pricePerDusRp,
+      minStockDus: products.minStockDus,
+      archived: products.archived,
       stockDus: sql<number>`coalesce(${productStock.stockDus}, 0)`.mapWith(Number),
     })
     .from(products)
+    .innerJoin(categories, eq(categories.id, products.categoryId))
     .leftJoin(productStock, eq(productStock.productId, products.id));
 
   const existingByName = new Map(existingRows.map((p) => [keyOf(p.name), p]));
-  const seenInFile = new Set<string>();
+  const firstInFile = new Map<string, CleanProductRow>();
 
   const preview: PreviewRow[] = [];
   const clean: CleanProductRow[] = [];
@@ -557,11 +585,13 @@ async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: Preview
     if (price.empty) reasons.push("harga_per_dus kosong/null");
     else if (price.value === null) reasons.push("harga_per_dus bukan angka bulat");
     else if (price.value <= 0) reasons.push("harga_per_dus bernilai minus atau 0");
+    else if (price.value > MAX_INT) reasons.push("harga_per_dus terlalu besar");
 
     let stockVal = 0;
     if (!initialStock.empty) {
       if (initialStock.value === null) reasons.push("stok_awal bukan angka bulat");
       else if (initialStock.value < 0) reasons.push("stok_awal bernilai minus");
+      else if (initialStock.value > MAX_QTY) reasons.push("stok_awal terlalu besar");
       else stockVal = initialStock.value;
     }
 
@@ -569,6 +599,7 @@ async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: Preview
     if (!minStock.empty) {
       if (minStock.value === null) reasons.push("stok_minimum bukan angka bulat");
       else if (minStock.value < 0) reasons.push("stok_minimum bernilai minus");
+      else if (minStock.value > MAX_QTY) reasons.push("stok_minimum terlalu besar");
       else minVal = minStock.value;
     }
 
@@ -585,7 +616,12 @@ async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: Preview
 
     const k = keyOf(name);
     const existing = existingByName.get(k);
-    const alreadyInFile = seenInFile.has(k);
+    const row: CleanProductRow = { rowNumber, name: existing?.name ?? name, category, pricePerDusRp: price.value!, initialStockDus: stockVal, minStockDus: minVal };
+    if (existing?.archived) {
+      preview.push({ rowNumber, status: "dropped", reasons: [`Produk "${existing.name}" sedang diarsipkan`], raw: fields, summary: existing.name });
+      continue;
+    }
+    const earlier = firstInFile.get(k);
 
     if (existing) {
       if (stockVal <= 0) {
@@ -601,23 +637,15 @@ async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: Preview
       preview.push({
         rowNumber,
         status: "warning",
-        reasons: [`Produk sudah ada (stok saat ini ${existing.stockDus} dus) — stok akan ditambah +${stockVal} dus`],
+        reasons: [`Produk sudah ada (stok saat ini ${existing.stockDus} dus) — stok akan ditambah +${stockVal} dus`, ...ignoredValues(row, existing, !minStock.empty)],
         raw: fields,
         summary: `${existing.name} (+${stockVal} dus)`,
       });
-      clean.push({
-        rowNumber,
-        name: existing.name,
-        category,
-        pricePerDusRp: price.value!,
-        initialStockDus: stockVal,
-        minStockDus: minVal,
-        mode: "add_stock",
-      });
+      clean.push(row);
       continue;
     }
 
-    if (alreadyInFile) {
+    if (earlier) {
       if (stockVal <= 0) {
         preview.push({
           rowNumber,
@@ -631,23 +659,15 @@ async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: Preview
       preview.push({
         rowNumber,
         status: "warning",
-        reasons: [`Nama produk dobel di file — stok +${stockVal} dus akan digabung ke baris sebelumnya`],
+        reasons: [`Nama produk dobel di file — stok +${stockVal} dus akan digabung ke baris sebelumnya`, ...ignoredValues(row, earlier, !minStock.empty)],
         raw: fields,
         summary: `${name} (+${stockVal} dus)`,
       });
-      clean.push({
-        rowNumber,
-        name,
-        category,
-        pricePerDusRp: price.value!,
-        initialStockDus: stockVal,
-        minStockDus: minVal,
-        mode: "add_stock",
-      });
+      clean.push(row);
       continue;
     }
 
-    seenInFile.add(k);
+    firstInFile.set(k, row);
     preview.push({
       rowNumber,
       status: "valid",
@@ -655,22 +675,13 @@ async function preprocessProducts(rows: ParsedRow[]): Promise<{ preview: Preview
       raw: fields,
       summary: `${name} · ${category} · Rp${price.value!.toLocaleString("id-ID")} · ${stockVal} dus`,
     });
-    clean.push({
-      rowNumber,
-      name,
-      category,
-      pricePerDusRp: price.value!,
-      initialStockDus: stockVal,
-      minStockDus: minVal,
-      mode: "create",
-    });
+    clean.push(row);
   }
 
   return { preview, clean };
 }
 
-async function preprocessStores(rows: ParsedRow[]): Promise<{ preview: PreviewRow[]; clean: CleanStoreRow[] }> {
-  const db = getDb();
+async function preprocessStores(db: Executor, rows: ParsedRow[]): Promise<{ preview: PreviewRow[]; clean: CleanStoreRow[] }> {
   const existing = await db.select({ name: stores.name }).from(stores);
   const existingSet = new Set(existing.map((s) => keyOf(s.name)));
   const seenInFile = new Set<string>();
@@ -737,8 +748,7 @@ async function preprocessStores(rows: ParsedRow[]): Promise<{ preview: PreviewRo
   return { preview, clean };
 }
 
-async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview: PreviewRow[]; clean: CleanOrderRow[] }> {
-  const db = getDb();
+async function preprocessOrders(db: Executor, ctx: Ctx, rows: ParsedRow[]): Promise<{ preview: PreviewRow[]; clean: CleanOrderRow[] }> {
   const [existingProducts, existingStores] = await Promise.all([
     db.select({ id: products.id, name: products.name, archived: products.archived }).from(products),
     db.select({ id: stores.id, name: stores.name, type: stores.type, archived: stores.archived }).from(stores),
@@ -754,6 +764,7 @@ async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview:
     { customerKey: string; paymentMethod: PaymentMethod; orderDate: string; scheduledDeliveryDate: string | null; products: Set<string> }
   >();
 
+  const badRefs = new Set<string>();
   const preview: PreviewRow[] = [];
   const clean: CleanOrderRow[] = [];
 
@@ -780,6 +791,7 @@ async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview:
     if (qty.empty) reasons.push("jumlah_dus kosong/null");
     else if (qty.value === null) reasons.push("jumlah_dus bukan angka bulat");
     else if (qty.value <= 0) reasons.push("jumlah_dus bernilai minus atau 0");
+    else if (qty.value > MAX_QTY) reasons.push("jumlah_dus terlalu besar");
 
     if (!method) reasons.push("metode_bayar kosong atau bukan 'cash'/'bon'");
 
@@ -797,6 +809,8 @@ async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview:
 
     if (scheduledDeliveryDate && scheduledDeliveryDate < orderDate) {
       reasons.push("tanggal_kirim tidak boleh lebih awal dari tanggal_pesan");
+    } else if (scheduledDeliveryDate && scheduledDeliveryDate < defaultOrderDate) {
+      reasons.push("tanggal_kirim sudah lewat (hanya pesanan baru yang bisa diimpor)");
     }
 
     const existingStore = customerName ? storeMap.get(keyOf(customerName)) : undefined;
@@ -823,6 +837,9 @@ async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview:
         if (existingGroup.orderDate !== orderDate) {
           reasons.push(`kode_pesanan "${orderRef}" punya tanggal_pesan berbeda dari baris sebelumnya`);
         }
+        if (existingGroup.scheduledDeliveryDate !== scheduledDeliveryDate) {
+          reasons.push(`kode_pesanan "${orderRef}" punya tanggal_kirim berbeda dari baris sebelumnya`);
+        }
         if (existingGroup.products.has(pKey)) {
           reasons.push(`Produk "${prod!.name}" muncul dua kali di kode_pesanan "${orderRef}"`);
         }
@@ -830,6 +847,7 @@ async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview:
     }
 
     if (reasons.length > 0) {
+      if (orderRef) badRefs.add(keyOf(orderRef));
       preview.push({
         rowNumber,
         status: "dropped",
@@ -879,303 +897,242 @@ async function preprocessOrders(ctx: Ctx, rows: ParsedRow[]): Promise<{ preview:
     });
   }
 
-  return { preview, clean };
+  // An order is all or nothing: one bad item drops every row that shares its code.
+  const incomplete = new Map(clean.filter((r) => r.orderRef && badRefs.has(keyOf(r.orderRef))).map((r) => [r.rowNumber, r.orderRef]));
+  return {
+    preview: preview.map((r) =>
+      incomplete.has(r.rowNumber)
+        ? { ...r, status: "dropped" as const, reasons: [`Baris lain di kode_pesanan "${incomplete.get(r.rowNumber)}" bermasalah, jadi seluruh pesanan di-drop`] }
+        : r,
+    ),
+    clean: clean.filter((r) => !incomplete.has(r.rowNumber)),
+  };
+}
+
+/* --------------------------------------------------------------- saving */
+
+type SaveResult = Pick<ImportCommitResult, "insertedCount" | "stockAddedCount" | "totalAddedDus">;
+
+async function saveProducts(tx: Tx, ctx: Ctx, rows: CleanProductRow[]): Promise<SaveResult> {
+  const existing = await tx.select({ id: products.id, name: products.name }).from(products);
+  const idByName = new Map(existing.map((p) => [keyOf(p.name), p.id]));
+  const created = rows.filter((row) => {
+    if (idByName.has(keyOf(row.name))) return false;
+    idByName.set(keyOf(row.name), crypto.randomUUID());
+    return true;
+  });
+
+  if (created.length) {
+    const names = new Map(created.map((r) => [keyOf(r.category), r.category]));
+    await tx.insert(categories).values([...names.values()].map((name) => ({ name }))).onConflictDoNothing();
+    const categoryIds = new Map(
+      (await tx.select({ id: categories.id, name: categories.name }).from(categories)).map((c) => [keyOf(c.name), c.id]),
+    );
+    await tx.insert(products).values(
+      created.map((r) => ({
+        id: idByName.get(keyOf(r.name))!,
+        name: r.name,
+        categoryId: categoryIds.get(keyOf(r.category))!,
+        pricePerDusRp: r.pricePerDusRp,
+        minStockDus: r.minStockDus,
+        createdAt: ctx.now,
+        updatedAt: ctx.now,
+      })),
+    );
+  }
+
+  const isNew = new Set(created);
+  const moves = rows.filter((r) => r.initialStockDus > 0);
+  if (moves.length) {
+    await tx.insert(stockMovements).values(
+      moves.map((r) => ({
+        productId: idByName.get(keyOf(r.name))!,
+        type: isNew.has(r) ? ("initial" as const) : ("in" as const),
+        qtyDus: r.initialStockDus,
+        note: isNew.has(r) ? "Stok awal (impor)" : "Impor stok",
+        createdBy: ctx.userId,
+        createdAt: ctx.now,
+      })),
+    );
+  }
+  return {
+    insertedCount: created.length,
+    stockAddedCount: moves.filter((r) => !isNew.has(r)).length,
+    totalAddedDus: moves.reduce((s, r) => s + r.initialStockDus, 0),
+  };
+}
+
+async function saveStores(tx: Tx, ctx: Ctx, rows: CleanStoreRow[]): Promise<SaveResult> {
+  await tx.insert(stores).values(
+    rows.map((r) => ({ name: r.name, type: r.type, area: r.area, phone: r.phone, notes: r.notes, createdAt: ctx.now, updatedAt: ctx.now })),
+  );
+  return { insertedCount: rows.length, stockAddedCount: 0, totalAddedDus: 0 };
+}
+
+async function saveOrders(tx: Tx, ctx: Ctx, rows: CleanOrderRow[]): Promise<SaveResult> {
+  const groups = new Map<string, CleanOrderRow[]>();
+  for (const row of rows) {
+    const key = row.orderRef ? `ref:${keyOf(row.orderRef)}` : `row:${row.rowNumber}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+
+  const storeIds = async () => new Map((await tx.select({ id: stores.id, name: stores.name }).from(stores)).map((s) => [keyOf(s.name), s.id]));
+  let storeByName = await storeIds();
+  const newStores = new Map(rows.filter((r) => !storeByName.has(keyOf(r.customerName))).map((r) => [keyOf(r.customerName), r.customerName]));
+  if (newStores.size) {
+    await tx.insert(stores).values([...newStores.values()].map((name) => ({ name, createdAt: ctx.now, updatedAt: ctx.now }))).onConflictDoNothing();
+    storeByName = await storeIds();
+  }
+  const productByName = new Map(
+    (await tx.select({ id: products.id, name: products.name, price: products.pricePerDusRp }).from(products)).map((p) => [keyOf(p.name), p]),
+  );
+
+  const bills = [...groups.values()].map((items) => {
+    const lines = items.map((i) => {
+      const p = productByName.get(keyOf(i.productName))!;
+      return { productId: p.id, qtyDus: i.qtyDus, pricePerDusRp: p.price };
+    });
+    return {
+      ...items[0],
+      orderId: crypto.randomUUID(),
+      paymentId: crypto.randomUUID(),
+      storeId: storeByName.get(keyOf(items[0].customerName))!,
+      lines,
+      totalRp: lines.reduce((s, l) => s + l.qtyDus * l.pricePerDusRp, 0),
+    };
+  });
+
+  await tx.insert(orders).values(
+    bills.map((b) => ({
+      id: b.orderId,
+      storeId: b.storeId,
+      orderDate: b.orderDate,
+      scheduledDeliveryDate: b.scheduledDeliveryDate,
+      createdBy: ctx.userId,
+      createdAt: ctx.now,
+      updatedAt: ctx.now,
+    })),
+  );
+  await tx.insert(orderItems).values(bills.flatMap((b) => b.lines.map((l) => ({ orderId: b.orderId, ...l }))));
+  await tx.insert(payments).values(
+    bills.map((b) => ({ id: b.paymentId, orderId: b.orderId, storeId: b.storeId, method: b.paymentMethod, amountRp: b.totalRp, createdAt: ctx.now })),
+  );
+  const cash = bills.filter((b) => b.paymentMethod === "cash");
+  if (cash.length) {
+    await tx.insert(paymentEntries).values(
+      cash.map((b) => ({ paymentId: b.paymentId, amountRp: b.totalRp, paidDate: b.orderDate, createdBy: ctx.userId, createdAt: ctx.now })),
+    );
+  }
+  return { insertedCount: bills.length, stockAddedCount: 0, totalAddedDus: 0 };
 }
 
 /* --------------------------------------------------------- public service */
 
-export async function previewImport<E extends ImportEntity>(
-  ctx: Ctx,
-  entity: E,
-  file: File,
-): Promise<ImportPreviewResult<E>> {
-  const parsed = await parseUploadedFile(entity, file);
+export function requireOwner(user: { role: string }) {
+  if (user.role !== "owner") throw new ApiError(CODES.FORBIDDEN, "Hanya owner yang boleh mengunggah data.");
+}
 
-  let preview: PreviewRow[];
-  let cleanRows: CleanRowMap[E][];
+const keyFor = (entity: ImportEntity, id: string, fileName: string) => `imports/${entity}/${id}.${extensionOf(fileName)}`;
 
-  if (entity === "products") {
-    const res = await preprocessProducts(parsed);
-    preview = res.preview;
-    cleanRows = res.clean as CleanRowMap[E][];
-  } else if (entity === "stores") {
-    const res = await preprocessStores(parsed);
-    preview = res.preview;
-    cleanRows = res.clean as CleanRowMap[E][];
-  } else {
-    const res = await preprocessOrders(ctx, parsed);
-    preview = res.preview;
-    cleanRows = res.clean as CleanRowMap[E][];
-  }
+/** Step 1: register the file and hand the browser a link to put it in R2. */
+export async function startImport(ctx: Ctx, entity: ImportEntity, file: { fileName: string; sizeBytes: number }) {
+  if (file.sizeBytes === 0) throw new ApiError(CODES.EMPTY, "File kosong.");
+  if (file.sizeBytes > MAX_FILE_BYTES) throw new ApiError(CODES.FORMAT, "Ukuran file maksimal 5 MB.");
+  const importId = crypto.randomUUID();
+  const uploadUrl = await presignUpload(keyFor(entity, importId, file.fileName));
+  await getDb().insert(imports).values({ id: importId, entity, fileName: file.fileName, createdBy: ctx.userId, createdAt: ctx.now });
+  return { importId, uploadUrl, expiresAt: jakartaIso(new Date(ctx.now.getTime() + UPLOAD_URL_TTL_SECONDS * 1000)) };
+}
 
-  const validCount = preview.filter((r) => r.status === "valid").length;
-  const warningCount = preview.filter((r) => r.status === "warning").length;
-  const droppedCount = preview.filter((r) => r.status === "dropped").length;
+const alreadySaved = () => new ApiError(CODES.DUPLICATE, "File ini sudah disimpan. Unggah lagi untuk mengimpor file lain.");
 
+async function loadImport(entity: ImportEntity, importId: string) {
+  const [row] = await getDb().select().from(imports).where(and(eq(imports.id, importId), eq(imports.entity, entity)));
+  if (!row) throw notFound("Unggahan");
+  if (row.status === "committed") throw alreadySaved();
+  const bytes = await readUpload(keyFor(entity, importId, row.fileName), MAX_FILE_BYTES);
+  if (!bytes) throw notFound("File unggahan");
+  return { row, fileHash: createHash("sha256").update(bytes).digest("hex"), parsed: await parseFile(entity, row.fileName, bytes) };
+}
+
+/** Step 2: check every row. Saves nothing but the import's own status. */
+export async function previewImport(ctx: Ctx, entity: ImportEntity, importId: string): Promise<ImportPreviewResult> {
+  const { row, fileHash, parsed } = await loadImport(entity, importId);
+  const db = getDb();
+  const { preview } =
+    entity === "products"
+      ? await preprocessProducts(db, parsed)
+      : entity === "stores"
+        ? await preprocessStores(db, parsed)
+        : await preprocessOrders(db, ctx, parsed);
+  const [earlier] = await db
+    .select({ committedAt: imports.committedAt })
+    .from(imports)
+    .where(and(eq(imports.entity, entity), eq(imports.fileHash, fileHash), eq(imports.status, "committed")))
+    .orderBy(desc(imports.committedAt))
+    .limit(1);
+  const updated = await db
+    .update(imports)
+    .set({ fileHash, status: "previewed" })
+    .where(and(eq(imports.id, importId), sql`${imports.status} <> 'committed'`))
+    .returning({ id: imports.id });
+  if (!updated.length) throw alreadySaved();
+
+  const countOf = (status: PreviewRowStatus) => preview.filter((r) => r.status === status).length;
+  const warningCount = countOf("warning");
+  const droppedCount = countOf("dropped");
   return {
+    importId,
     entity,
-    fileName: file.name,
+    fileName: row.fileName,
     totalRows: preview.length,
-    validCount,
+    validCount: countOf("valid"),
     warningCount,
     droppedCount,
     hasIssues: warningCount > 0 || droppedCount > 0,
+    previouslyImportedAt: jakartaIso(earlier?.committedAt),
     rows: preview,
-    cleanRows,
   };
 }
 
-function toParsedRows(entity: ImportEntity, rawRows: unknown[]): ParsedRow[] {
-  return rawRows.map((item, idx) => {
-    const rec = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
-    const rowNumber = typeof rec.rowNumber === "number" ? rec.rowNumber : idx + 2;
-    const fields: Record<string, string> = {};
-    if (entity === "products") {
-      fields.nama_produk = cleanCellValue(rec.name ?? rec.nama_produk);
-      fields.kategori = cleanCellValue(rec.category ?? rec.kategori);
-      fields.harga_per_dus = cleanCellValue(rec.pricePerDusRp ?? rec.harga_per_dus);
-      fields.stok_awal = cleanCellValue(rec.initialStockDus ?? rec.stok_awal);
-      fields.stok_minimum = cleanCellValue(rec.minStockDus ?? rec.stok_minimum);
-    } else if (entity === "stores") {
-      fields.nama_pelanggan = cleanCellValue(rec.name ?? rec.nama_pelanggan);
-      fields.jenis = cleanCellValue(rec.type ?? rec.jenis);
-      fields.area = cleanCellValue(rec.area);
-      fields.telepon = cleanCellValue(rec.phone ?? rec.telepon);
-      fields.catatan = cleanCellValue(rec.notes ?? rec.catatan);
-    } else {
-      fields.kode_pesanan = cleanCellValue(rec.orderRef ?? rec.kode_pesanan);
-      fields.nama_pelanggan = cleanCellValue(rec.customerName ?? rec.nama_pelanggan);
-      fields.nama_produk = cleanCellValue(rec.productName ?? rec.nama_produk);
-      fields.jumlah_dus = cleanCellValue(rec.qtyDus ?? rec.jumlah_dus);
-      fields.metode_bayar = cleanCellValue(rec.paymentMethod ?? rec.metode_bayar);
-      fields.tanggal_pesan = cleanCellValue(rec.orderDate ?? rec.tanggal_pesan);
-      fields.tanggal_kirim = cleanCellValue(rec.scheduledDeliveryDate ?? rec.tanggal_kirim);
-    }
-    return { rowNumber, fields };
-  });
+/** Step 3: read the same file again, re-check it and save it, once. */
+export async function commitImport(ctx: Ctx, entity: ImportEntity, importId: string): Promise<ImportCommitResult> {
+  const { fileHash, parsed } = await loadImport(entity, importId);
+  try {
+    return await withUser(ctx.userId, async (tx) => {
+      const [locked] = await tx.select().from(imports).where(eq(imports.id, importId)).for("update");
+      if (locked.status === "committed") throw alreadySaved();
+      if (locked.status !== "previewed" || locked.fileHash !== fileHash) {
+        throw new ApiError(CODES.FORMAT, "File berubah atau belum diperiksa. Unggah ulang file Anda.");
+      }
+
+      const save = async <R>(checked: { preview: PreviewRow[]; clean: R[] }, run: (rows: R[]) => Promise<SaveResult>) => {
+        if (!checked.clean.length) throw new ApiError(CODES.EMPTY, "Semua baris tidak valid dan tidak ada data yang bisa disimpan.");
+        return { ...(await run(checked.clean)), skippedCount: checked.preview.filter((r) => r.status === "dropped").length };
+      };
+      const result =
+        entity === "products"
+          ? await save(await preprocessProducts(tx, parsed), (rows) => saveProducts(tx, ctx, rows))
+          : entity === "stores"
+            ? await save(await preprocessStores(tx, parsed), (rows) => saveStores(tx, ctx, rows))
+            : await save(await preprocessOrders(tx, ctx, parsed), (rows) => saveOrders(tx, ctx, rows));
+
+      await tx.update(imports).set({ status: "committed", committedAt: ctx.now, result }).where(eq(imports.id, importId));
+      return { entity, ...result, message: summaryMessage(entity, result) };
+    });
+  } catch (err) {
+    rethrowDuplicate(err, {
+      products_name_key: "Ada nama produk yang baru saja ditambahkan. Unggah ulang file Anda.",
+      stores_name_key: "Ada nama pelanggan yang baru saja ditambahkan. Unggah ulang file Anda.",
+    });
+  }
 }
 
-export async function commitImport(ctx: Ctx, entity: ImportEntity, rawRows: unknown[]): Promise<ImportCommitResult> {
-  if (!Array.isArray(rawRows) || rawRows.length === 0) {
-    throw new ApiError(CODES.EMPTY, "Tidak ada data valid untuk disimpan.");
-  }
-  if (rawRows.length > MAX_ROWS) {
-    throw new ApiError(CODES.FORMAT, `Maksimal ${MAX_ROWS} baris per impor.`);
-  }
-
-  const parsed = toParsedRows(entity, rawRows);
-
-  if (entity === "products") {
-    const { preview, clean } = await preprocessProducts(parsed);
-    const skippedCount = preview.filter((r) => r.status === "dropped").length;
-    if (clean.length === 0) {
-      throw new ApiError(CODES.EMPTY, "Semua baris tidak valid dan tidak ada data yang bisa disimpan.");
-    }
-
-    let insertedCount = 0;
-    let stockAddedCount = 0;
-    let totalAddedDus = 0;
-
-    await withUser(ctx.userId, async (tx) => {
-      const existing = await tx.select({ id: products.id, name: products.name }).from(products);
-      const idByName = new Map(existing.map((p) => [keyOf(p.name), p.id]));
-
-      for (const row of clean) {
-        const k = keyOf(row.name);
-        const existingId = idByName.get(k);
-        if (existingId) {
-          if (row.initialStockDus > 0) {
-            await tx.insert(stockMovements).values({
-              productId: existingId,
-              type: "in",
-              qtyDus: row.initialStockDus,
-              note: "Impor stok",
-              createdBy: ctx.userId,
-              createdAt: ctx.now,
-            });
-            stockAddedCount++;
-            totalAddedDus += row.initialStockDus;
-          }
-          continue;
-        }
-
-        const categoryId = await findOrCreateCategory(tx, row.category);
-        const [created] = await tx
-          .insert(products)
-          .values({
-            name: row.name,
-            categoryId,
-            pricePerDusRp: row.pricePerDusRp,
-            minStockDus: row.minStockDus,
-            createdAt: ctx.now,
-            updatedAt: ctx.now,
-          })
-          .returning({ id: products.id });
-
-        idByName.set(k, created.id);
-        insertedCount++;
-
-        if (row.initialStockDus > 0) {
-          await tx.insert(stockMovements).values({
-            productId: created.id,
-            type: "initial",
-            qtyDus: row.initialStockDus,
-            note: "Stok awal (impor)",
-            createdBy: ctx.userId,
-            createdAt: ctx.now,
-          });
-          totalAddedDus += row.initialStockDus;
-        }
-      }
-    });
-
-    const parts: string[] = [];
-    if (insertedCount > 0) parts.push(`${insertedCount} produk baru ditambahkan`);
-    if (stockAddedCount > 0) parts.push(`${stockAddedCount} produk ditambah stoknya`);
-    if (skippedCount > 0) parts.push(`${skippedCount} baris di-drop`);
-
-    return {
-      entity,
-      insertedCount,
-      stockAddedCount,
-      totalAddedDus,
-      skippedCount,
-      message: parts.join(", ") || "Impor produk selesai.",
-    };
-  }
-
-  if (entity === "stores") {
-    const { preview, clean } = await preprocessStores(parsed);
-    const skippedCount = preview.filter((r) => r.status === "dropped").length;
-    if (clean.length === 0) {
-      throw new ApiError(CODES.EMPTY, "Semua baris tidak valid dan tidak ada data yang bisa disimpan.");
-    }
-
-    await withUser(ctx.userId, async (tx) => {
-      for (const row of clean) {
-        await tx.insert(stores).values({
-          name: row.name,
-          type: row.type,
-          area: row.area,
-          phone: row.phone,
-          notes: row.notes,
-          createdAt: ctx.now,
-          updatedAt: ctx.now,
-        });
-      }
-    });
-
-    return {
-      entity,
-      insertedCount: clean.length,
-      stockAddedCount: 0,
-      totalAddedDus: 0,
-      skippedCount,
-      message: `${clean.length} pelanggan berhasil diimpor${skippedCount > 0 ? `, ${skippedCount} baris di-drop` : ""}.`,
-    };
-  }
-
-  // entity === "orders"
-  const { preview, clean } = await preprocessOrders(ctx, parsed);
-  const skippedCount = preview.filter((r) => r.status === "dropped").length;
-  if (clean.length === 0) {
-    throw new ApiError(CODES.EMPTY, "Semua baris tidak valid dan tidak ada data yang bisa disimpan.");
-  }
-
-  // Group clean rows into orders: rows with same `orderRef` share 1 order; rows without `orderRef` are standalone.
-  const grouped: {
-    customerName: string;
-    paymentMethod: PaymentMethod;
-    orderDate: string;
-    scheduledDeliveryDate: string | null;
-    items: { productName: string; qtyDus: number }[];
-  }[] = [];
-  const groupIndex = new Map<string, number>();
-
-  for (const row of clean) {
-    if (row.orderRef) {
-      const k = keyOf(row.orderRef);
-      const idx = groupIndex.get(k);
-      if (idx !== undefined) {
-        grouped[idx].items.push({ productName: row.productName, qtyDus: row.qtyDus });
-        continue;
-      }
-      groupIndex.set(k, grouped.length);
-    }
-    grouped.push({
-      customerName: row.customerName,
-      paymentMethod: row.paymentMethod,
-      orderDate: row.orderDate,
-      scheduledDeliveryDate: row.scheduledDeliveryDate,
-      items: [{ productName: row.productName, qtyDus: row.qtyDus }],
-    });
-  }
-
-  await withUser(ctx.userId, async (tx) => {
-    const allProds = await tx
-      .select({ id: products.id, name: products.name, price: products.pricePerDusRp })
-      .from(products);
-    const prodByName = new Map(allProds.map((p) => [keyOf(p.name), p]));
-
-    for (const g of grouped) {
-      const store = await findOrCreateStore(tx, ctx, g.customerName);
-      const resolvedItems = g.items.map((item) => {
-        const p = prodByName.get(keyOf(item.productName));
-        if (!p) throw new ApiError(CODES.NOT_FOUND, `Produk "${item.productName}" tidak ditemukan.`);
-        return { productId: p.id, qtyDus: item.qtyDus, pricePerDusRp: p.price };
-      });
-      const total = resolvedItems.reduce((sum, i) => sum + i.qtyDus * i.pricePerDusRp, 0);
-
-      const [order] = await tx
-        .insert(orders)
-        .values({
-          storeId: store.id,
-          orderDate: g.orderDate,
-          scheduledDeliveryDate: g.scheduledDeliveryDate,
-          createdBy: ctx.userId,
-          createdAt: ctx.now,
-          updatedAt: ctx.now,
-        })
-        .returning({ id: orders.id });
-
-      await tx.insert(orderItems).values(
-        resolvedItems.map((i) => ({
-          orderId: order.id,
-          productId: i.productId,
-          qtyDus: i.qtyDus,
-          pricePerDusRp: i.pricePerDusRp,
-        })),
-      );
-
-      const [payment] = await tx
-        .insert(payments)
-        .values({
-          orderId: order.id,
-          storeId: store.id,
-          method: g.paymentMethod,
-          amountRp: total,
-          createdAt: ctx.now,
-        })
-        .returning({ id: payments.id });
-
-      if (g.paymentMethod === "cash") {
-        await tx.insert(paymentEntries).values({
-          paymentId: payment.id,
-          amountRp: total,
-          paidDate: g.orderDate,
-          createdBy: ctx.userId,
-          createdAt: ctx.now,
-        });
-      }
-    }
-  });
-
-  return {
-    entity,
-    insertedCount: grouped.length,
-    stockAddedCount: 0,
-    totalAddedDus: 0,
-    skippedCount,
-    message: `${grouped.length} pesanan berhasil diimpor${skippedCount > 0 ? `, ${skippedCount} baris di-drop` : ""}.`,
-  };
+function summaryMessage(entity: ImportEntity, r: SaveResult & { skippedCount: number }): string {
+  const parts: string[] = [];
+  const noun = { products: "produk baru ditambahkan", stores: "pelanggan berhasil diimpor", orders: "pesanan berhasil diimpor" }[entity];
+  if (r.insertedCount) parts.push(`${r.insertedCount} ${noun}`);
+  if (r.stockAddedCount) parts.push(`${r.stockAddedCount} produk ditambah stoknya`);
+  if (r.skippedCount) parts.push(`${r.skippedCount} baris di-drop`);
+  return `${parts.join(", ")}.`;
 }

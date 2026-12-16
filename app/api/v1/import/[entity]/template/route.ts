@@ -1,8 +1,10 @@
 import { ApiError, CODES } from "@/lib/server/http";
 import { authed } from "@/lib/server/route";
-import { generateTemplate, isImportEntity } from "@/lib/server/services/import";
+import { today } from "@/lib/server/services/common";
+import { generateTemplate, isImportEntity, requireOwner } from "@/lib/server/services/import";
 
-export const GET = authed<{ entity: string }>(async ({ req, params }) => {
+export const GET = authed<{ entity: string }>(async ({ req, params, ctx, user }) => {
+  requireOwner(user);
   if (!isImportEntity(params.entity)) {
     throw new ApiError(CODES.NOT_FOUND, "Jenis data impor tidak ditemukan.");
   }
@@ -11,7 +13,7 @@ export const GET = authed<{ entity: string }>(async ({ req, params }) => {
   if (rawFormat !== "xlsx" && rawFormat !== "csv") {
     throw new ApiError(CODES.FORMAT, "Format template harus 'xlsx' atau 'csv'.");
   }
-  const tpl = await generateTemplate(params.entity, rawFormat);
+  const tpl = await generateTemplate(params.entity, rawFormat, today(ctx));
   return new Response(Buffer.from(tpl.body), {
     status: 200,
     headers: {

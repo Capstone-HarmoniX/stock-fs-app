@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { RiAddLine, RiBox3Line, RiSearchLine, RiUpload2Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { ImportDrawer } from "@/components/app/import-drawer";
+import { useSession } from "@/components/app/session-guard";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
@@ -37,6 +38,7 @@ const columns = col.columns([
 ]);
 
 export function StockScreen() {
+  const isOwner = useSession().user.role === "owner";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "menipis" | "habis" | "arsip">("all");
   const [adding, setAdding] = useState(false);
@@ -67,7 +69,9 @@ export function StockScreen() {
         subtitle={`${formatNumber(active.length)} produk · ${formatDus(total)}`}
         actions={
           <>
-            <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            {isOwner ? (
+              <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            ) : null}
             <Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Produk</Button>
           </>
         }

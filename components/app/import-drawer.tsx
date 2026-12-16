@@ -21,14 +21,14 @@ import { toast } from "@/components/base/toast/toast";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
 import { ApiError } from "@/lib/api/client";
 import {
-  commitImportRows,
+  commitImport,
   downloadImportTemplate,
   previewImportFile,
   type ImportEntity,
   type ImportPreviewData,
   type PreviewRowStatus,
 } from "@/lib/api/import";
-import { formatNumber } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { useIsDesktop } from "@/lib/use-media";
 import { cx } from "@/utils/cx";
 
@@ -135,12 +135,14 @@ export function ImportDrawer({
     }
   };
 
+  const cleanTotal = preview ? preview.validCount + preview.warningCount : 0;
+
   const handleCommit = async (close: () => void) => {
-    if (!preview || preview.cleanRows.length === 0 || committing) return;
+    if (!preview || cleanTotal === 0 || committing) return;
     setCommitting(true);
     setError(null);
     try {
-      const res = await commitImportRows(entity, preview.cleanRows);
+      const res = await commitImport(entity, preview.importId);
       toast.success(res.message);
       onImported();
       reset();
@@ -163,8 +165,6 @@ export function ImportDrawer({
     if (filter === "all") return preview.rows;
     return preview.rows.filter((r) => r.status === filter);
   }, [preview, filter]);
-
-  const cleanTotal = preview ? preview.cleanRows.length : 0;
 
   return (
     <Drawer
@@ -253,6 +253,13 @@ export function ImportDrawer({
                     Ganti file
                   </Button>
                 </div>
+
+                {preview.previouslyImportedAt ? (
+                  <p role="status" className="flex items-start gap-2.5 rounded-2xl bg-status-orange-background p-3.5 text-body-2-medium text-status-orange-text">
+                    <RiAlertLine className="mt-0.5 size-5 shrink-0" aria-hidden />
+                    File yang sama sudah pernah disimpan pada {formatDate(preview.previouslyImportedAt.slice(0, 10))}. Menyimpan lagi akan mengimpor isinya sekali lagi.
+                  </p>
+                ) : null}
 
                 {preview.hasIssues ? (
                   <div

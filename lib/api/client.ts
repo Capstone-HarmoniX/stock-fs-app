@@ -166,6 +166,31 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return body.data as T;
 }
 
+/** Authenticated download of a non-JSON response, with the same token refresh. */
+export async function apiDownload(path: string, query?: RequestOptions["query"]): Promise<Response> {
+  const session = getSession();
+  let token = session?.token ?? null;
+  if (session && session.expiresAt - Date.now() <= REFRESH_SKEW_MS) token = (await refreshOnce()) ?? token;
+  const get = async (bearer: string | null) => {
+    try {
+      return await fetch(buildUrl(path, query), { headers: bearer ? { authorization: `Bearer ${bearer}` } : undefined });
+    } catch {
+      throw new ApiError("99", "Tidak bisa terhubung ke server. Coba lagi.", 0);
+    }
+  };
+  let res = await get(token);
+  if (res.status === 401) {
+    const fresh = await refreshOnce();
+    if (fresh) res = await get(fresh);
+    if (res.status === 401) endSession();
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Envelope<null> | null;
+    throw new ApiError(body?.responseCode ?? "99", body?.responseMessage ?? "Gagal mengunduh file.", res.status);
+  }
+  return res;
+}
+
 export const api = {
   get: <T>(path: string, query?: RequestOptions["query"], signal?: AbortSignal) =>
     apiRequest<T>(path, { method: "GET", query, signal }),

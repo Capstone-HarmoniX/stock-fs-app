@@ -6,6 +6,7 @@ import { columnHelper, DataTable } from "@/components/app/data-table";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { FormDrawer } from "@/components/app/form-drawer";
 import { ImportDrawer } from "@/components/app/import-drawer";
+import { useSession } from "@/components/app/session-guard";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -36,6 +37,7 @@ const columns = col.columns([
 ]);
 
 export function CustomersScreen() {
+  const isOwner = useSession().user.role === "owner";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"aktif" | "arsip">("aktif");
   const [adding, setAdding] = useState(false);
@@ -61,7 +63,9 @@ export function CustomersScreen() {
         subtitle={`${formatNumber(activeCount)} pelanggan aktif`}
         actions={
           <>
-            <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            {isOwner ? (
+              <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            ) : null}
             <Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Pelanggan</Button>
           </>
         }
