@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RiAddLine, RiFileList3Line, RiSearchLine, RiTruckLine } from "@remixicon/react";
+import { RiAddLine, RiFileList3Line, RiSearchLine, RiTruckLine, RiUpload2Line } from "@remixicon/react";
 import { useRouter } from "next/navigation";
 import { useShell } from "@/components/app/app-shell";
 import { columnHelper, DataTable } from "@/components/app/data-table";
+import { ImportDrawer } from "@/components/app/import-drawer";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
@@ -38,6 +39,7 @@ export function OrdersScreen() {
   const { openNewOrder } = useShell();
   const router = useRouter();
   const [tab, setTab] = useState<"belum" | "terkirim" | "batal">("belum");
+  const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
@@ -76,6 +78,7 @@ export function OrdersScreen() {
         subtitle={`${c.belum} menunggu dikirim`}
         actions={
           <>
+            <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
             <Button size="small" variant="secondary" leadingIcon={RiTruckLine} onClick={() => router.push("/pengiriman")}>Kirim</Button>
             <Button size="small" leadingIcon={RiAddLine} onClick={() => openNewOrder()} className="hidden lg:inline-flex">Pesanan baru</Button>
           </>
@@ -124,6 +127,16 @@ export function OrdersScreen() {
           }
         />
       )}
+
+      <ImportDrawer
+        entity="orders"
+        isOpen={importing}
+        onOpenChange={setImporting}
+        onImported={() => {
+          refresh();
+          counts.refresh();
+        }}
+      />
     </div>
   );
 }

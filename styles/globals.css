@@ -104,6 +104,15 @@ body {
   color: var(--color-text-primary);
 }
 
+@layer base {
+  button:not(:disabled):not([aria-disabled="true"]),
+  [role="button"]:not([aria-disabled="true"]),
+  th[data-allows-sorting],
+  [role="columnheader"][data-allows-sorting] {
+    cursor: pointer;
+  }
+}
+
 /* Theme-aware monochrome BoardUI mark. Both images keep their intrinsic
  * dimensions while the root theme class decides which one participates in
  * layout, avoiding a light-logo flash during hydration. */

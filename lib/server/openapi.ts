@@ -758,6 +758,54 @@ const paths: Record<string, Record<string, unknown>> = {
       responses: responses(paged(ref("AuditEntry")), "Data berhasil diambil.", ["12", "13", "18"]),
     },
   },
+  "/import/{entity}/template": {
+    get: {
+      tags: ["Import"],
+      summary: "Unduh template impor (.xlsx / .csv)",
+      description: "Mengunduh file template impor untuk `products`, `orders`, atau `stores`.",
+      security: AUTH,
+      parameters: [
+        path("entity", "Jenis data: products | orders | stores"),
+        q("format", enm(["xlsx", "csv"]), "Format file template (default xlsx)"),
+      ],
+      responses: {
+        "200": { description: "File template biner (.xlsx atau .csv)" },
+        "400": { description: "Format tidak valid" },
+        "401": { description: "Token tidak valid" },
+        "404": { description: "Entity tidak ditemukan" },
+        "500": { description: "Kesalahan internal server" },
+      },
+    },
+  },
+  "/import/{entity}/preview": {
+    post: {
+      tags: ["Import"],
+      summary: "Pratinjau & preprocessing file impor",
+      description: "Mem-parse file CSV/XLSX dan memvalidasi tiap baris terhadap skema DB tanpa menyimpan data.",
+      security: AUTH,
+      parameters: [path("entity", "Jenis data: products | orders | stores")],
+      requestBody: {
+        required: true,
+        content: {
+          "multipart/form-data": {
+            schema: obj({ file: { type: "string", format: "binary" } }, ["file"]),
+          },
+        },
+      },
+      responses: responses(obj({ totalRows: int(), validCount: int(), warningCount: int(), droppedCount: int() }), "Pratinjau berhasil diproses.", ["11", "12", "13", "18"]),
+    },
+  },
+  "/import/{entity}/commit": {
+    post: {
+      tags: ["Import"],
+      summary: "Simpan data impor yang sudah dibersihkan",
+      description: "Memvalidasi ulang baris bersih dan menyimpannya ke database dalam satu transaksi.",
+      security: AUTH,
+      parameters: [path("entity", "Jenis data: products | orders | stores")],
+      requestBody: body(obj({ rows: arr({ type: "object" }) }, ["rows"]), { rows: [{ name: "Air Mineral Gelas 240 ml", category: "Air Mineral", pricePerDusRp: 30000, initialStockDus: 50, minStockDus: 10 }] }),
+      responses: responses(obj({ insertedCount: int(), stockAddedCount: int(), totalAddedDus: int(), skippedCount: int(), message: str() }), "Impor berhasil disimpan.", ["11", "12", "13", "18"], { json: true }),
+    },
+  },
   "/dev/seed": {
     post: {
       tags: ["Dev"],
@@ -810,6 +858,7 @@ export function openApiDocument() {
       { name: "Dashboard" },
       { name: "AI" },
       { name: "Audit" },
+      { name: "Import" },
       { name: "Dev" },
     ],
     security: AUTH,
