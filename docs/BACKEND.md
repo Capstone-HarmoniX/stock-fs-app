@@ -1,31 +1,31 @@
 # Backend — setup & architecture
 
-Implements [`API_CONTRACT.md`](./API_CONTRACT.md) (team contract v1.2 + v1.3 / v1.4 / v1.5 additions) on the schema in [`DB_SCHEMA.md`](./DB_SCHEMA.md).
-Stack: Next.js route handlers · Drizzle ORM · Postgres on Supabase · Supabase Auth (Bearer JWT).
+Implements [`API_CONTRACT.md`](./API_CONTRACT.md) (team contract v1.2 + v1.3 to v1.6 additions) on the schema in [`DB_SCHEMA.md`](./DB_SCHEMA.md).
+Stack: Next.js route handlers · Drizzle ORM · Postgres on Supabase · own auth (HS256 Bearer JWT, scrypt passwords) · Cloudflare R2 for imports.
 
 ## 1. First-time setup (Supabase)
 
-1. Create a Supabase project. Under **Authentication → Providers → Email**, keep email sign-in on (users log in by username; the API maps it to their email).
-2. `cp .env.example .env.local` and fill it in (Settings → API and Settings → Database → Connection string):
+1. Create a Supabase project. It only hosts Postgres; Supabase Auth is not used.
+2. `cp .env.example .env.local` and fill it in (connection strings: Settings → Database):
    - `DATABASE_URL`: **transaction pooler** (port 6543), used by the app.
    - `DATABASE_URL_DIRECT`: **session pooler or direct** (port 5432), used for migrations.
-   - `SUPABASE_JWT_SECRET`: only if the project still uses the legacy HS256 secret. Leave it empty for projects on the new signing keys; tokens are then checked against the project's JWKS.
+   - `AUTH_JWT_SECRET`: signs the access and refresh tokens, min 32 characters (`openssl rand -base64 48`).
 3. Apply the schema: `npm run db:migrate`
 4. Create the owner login and demo data: set `SEED_OWNER_PASSWORD`, then `npm run db:seed` (dev / staging only; it **wipes** business data).
 5. `npm run dev`, then log in with `POST /api/v1/auth/login` `{ "username": "owner", "password": "…" }`.
 
-Extra users: create them in Supabase Auth with user metadata `{ "username": "...", "name": "..." }`. The `on_auth_user_created` trigger creates their profile.
+Extra users: `npm run user:create -- <username> <password> [name] [owner|staff]`. The role defaults to `owner`. If the username exists, only its password is reset.
 
 ## 2. Local development without Supabase
 
 ```bash
 docker run -d --name byn-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=byn -p 54329:5432 postgres:17-alpine
-docker exec -i byn-pg psql -U postgres -d byn < scripts/local-supabase-stub.sql   # fake auth.users + roles
+docker exec -i byn-pg psql -U postgres -d byn < scripts/local-supabase-stub.sql   # anon / authenticated roles
 DATABASE_URL=postgres://postgres:postgres@localhost:54329/byn npm run db:migrate
 DATABASE_URL=postgres://postgres:postgres@localhost:54329/byn npm run db:seed
 ```
 
-Login needs real Supabase Auth. Locally, set `SUPABASE_JWT_SECRET` to any 32+ character string and sign your own tokens (see `tokenFor` in `tests/api/helpers.mts`).
+Also set `AUTH_JWT_SECRET` in `.env.local`. The README has the same steps for PowerShell.
 
 ## 3. API docs (`/docs`)
 
@@ -47,17 +47,19 @@ Basic auth sends the password with every request, so only use `/docs` over HTTPS
 | `npm run db:migrate` | Apply migrations in `drizzle/` |
 | `npm run db:seed` | Wipe + load 6 weeks of demo data (refuses in production) |
 | `npm run db:studio` | Drizzle Studio |
-| `npm run test:api` | 43 tests: 37 integration tests: real handlers + Postgres in a separate `byn_test` DB (needs the local container; override with `TEST_DATABASE_URL`) + 6 docs tests (spec valid and in sync with the routes, Basic auth) |
+| `npm run test:api` | API tests: real handlers + Postgres in a separate `byn_test` DB, which is dropped and recreated (needs the local container; override with `TEST_DATABASE_URL`). Also checks that the docs spec is valid and in sync with the routes |
+| `npm run user:create` | Create a user or reset a password |
 
 ## 5. Layout
 
 ```
 app/api/v1/**/route.ts     thin handlers: parse + validate → service → envelope
-lib/server/http.ts         response envelope, response codes (00–25, 99), JSON body reader
+lib/server/http.ts         response envelope, response codes (00–27, 99), JSON body reader
 lib/server/validate.ts     field readers that raise 11 / 12 / 13 with the field name
 lib/server/route.ts        authed() / open() wrappers, per-request Ctx { userId, now }
-lib/server/auth.ts         Bearer JWT check, username login, refresh (Supabase Auth)
-lib/server/services/*.ts   business rules + queries (catalog, stores, orders, payments, dashboard, ai, audit)
+lib/server/auth.ts         Bearer JWT check, username login, refresh, password hashing
+lib/server/services/*.ts   business rules + queries (catalog, stores, orders, payments, dashboard, import, ai, audit)
+lib/server/storage.ts      R2: presigned upload links, reading uploaded files
 lib/server/seed.ts         demo data through the same services
 lib/server/time.ts         Asia/Jakarta dates
 lib/db/schema.ts           Drizzle tables, enums, views
@@ -65,6 +67,9 @@ drizzle/0000_init.sql      generated tables
 drizzle/0001_*.sql         hand-written: triggers (audit, attribution, overpay guard, new-user profile), views, RLS
 drizzle/0002_*.sql         generated: archived flags, delivery reversal allowed in stock_movements_sign
 drizzle/0003_*.sql         generated: stores.type (toko / agen), existing stores become toko
+drizzle/0004_*.sql         own auth: profiles.password_hash, drops the Supabase auth.users wiring
+drizzle/0005_*.sql         payment reversal: reversed_at / reversed_by / reverse_reason, view and guard ignore reversed entries
+drizzle/0006_*.sql         imports table
 ```
 
 ## 6. Rules worth knowing
@@ -75,7 +80,8 @@ drizzle/0003_*.sql         generated: stores.type (toko / agen), existing stores
 - **Toko / agen** [v1.5]: a bon order for a `toko` is refused with 15 when it is created. Nothing else checks the type, so a store switched from agen to toko keeps its old bon payable (and a reopened old bon order stays bon).
 - **Money**: `payment_entries` has a DB trigger that rejects overpaying or paying a voided (cancelled) bill, as a backstop behind the API checks.
 - **RLS is on with no policies**: Supabase's auto REST API can't read or write the tables with the anon key. Only the server's DB connection can.
-- **AI service**: called only from the server with `X-API-Key`, with timeouts of 15 s (prediction) and 30 s (chat). Store names are sent as `TOKO-001`… and mapped back. Failures come back to the FE as code 19.
+- **Owner only**: imports and payment reversal answer 26 for staff, checked in the service or handler.
+- **AI service** (see [`AI_INTEGRATION.md`](./AI_INTEGRATION.md)): called only from the server with `X-API-Key`, with timeouts of 15 s (prediction) and 30 s (chat). Store names are sent as `TOKO-001`… and mapped back. Failures come back to the FE as code 19.
 - **Logs**: every API request writes one pino line from the `authed` / `open` wrappers: method, path (no query string), status, duration in ms, user id. Level follows the status: info (2xx), warn (4xx), error (5xx, with the stack). `LOG_LEVEL=warn` shows only problems; `LOG_PRETTY=false` gives JSON in development. Bodies and tokens are never logged. The API tests default to `LOG_LEVEL=silent`.
 - **Cache Components** is on in this app: handlers read the auth header first, so they always run per request. The wrappers call `unstable_rethrow` so Next's internal signals are never swallowed.
 

@@ -3,13 +3,10 @@
 | Item | Value |
 |---|---|
 | Based on | Team contract `API_Contract_A26-CS018_v1.2` (A26-CS018) |
-| This revision | **v1.5 draft (Full-Stack)** — 2026-12-04 |
+| This revision | **v1.6 draft (Full-Stack)** — 2026-12-17 |
 | Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
-| Implementation | All endpoints below, including [v1.4] and [v1.5], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
-| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** / **[v1.5]** are Full-Stack proposals, need team approval |
-| Scope | Frontend ↔ Backend (Next.js route handlers). AI service (FastAPI) endpoints are unchanged from v1.2 §4 |
-| Implementation | All endpoints below, including [v1.4], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
-| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** / **[v1.4]** are Full-Stack proposals, need team approval |
+| Implementation | All endpoints below, up to [v1.6], are implemented in `app/api/v1/` (see `docs/BACKEND.md`) |
+| Status | Endpoints **1–15** follow v1.2 exactly (only optional fields added). Endpoints marked **[v1.3]** to **[v1.6]** are Full-Stack proposals, need team approval |
 
 Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **optional request fields** or **extra response fields**, so any client written against v1.2 keeps working.
 
@@ -78,7 +75,7 @@ Request: `username` string(50) *, `password` string(100) *.
   }
 }
 ```
-+ `refreshToken`, `user`. Backend resolves `username` → Supabase Auth account and returns the Supabase access token. `expiresIn` is the real lifetime (Supabase default 3600 s); use 3.R1 to renew.
++ `refreshToken`, `user`. The backend checks the password hash in `profiles` and signs its own HS256 tokens. The access token lasts 3600 s and the refresh token 30 days; use 3.R1 to renew.
 Codes: 00, 11, 17, 99.
 
 ### 3.2 `GET /products`
@@ -384,10 +381,26 @@ Backend decisions (implemented):
 3. Partial bon payments (B1, B2) alongside full `PATCH …/payment`.
 4. `orderDate` vs `scheduledDeliveryDate` vs `deliveryDate` (actual, 3.9).
 5. AI 4.2 code 13 handled per product (`insufficientHistory[]`) rather than failing 3.13.
-6. Token lifetime follows Supabase (3600 s + refresh) instead of the 86400 in the sample.
+6. Token lifetime is 3600 s + a 30-day refresh token instead of the 86400 in the sample.
 7. Doc fixes: history table says 1.0.0 for a v1.2 file; samples use `P001` while IDs are UUID; §4.2 uses code 12 for HTTP 415.
 8. **[v1.4]** Archive/delete for products and stores (P3–P5, T5–T7) and order edit/revert/reopen (O4–O6), plus code **25**. Delete only when there's no history, otherwise archive. Order edit keeps existing lines' original price. Revert-delivery restores stock in one transaction and leaves the bill alone (it belongs to the order, not the delivery).
 9. **[v1.5]** Store type `toko` / `agen` (4.2): toko pays lunas only, agen may take bon (tempo). Existing stores become toko and keep their open bon.
+
+## Payment reversal [v1.6]
+
+`POST /orders/{orderId}/payments/reverse`, owner only.
+
+| Field | Required | Notes |
+|---|---|---|
+| `reason` | yes | max 200 characters |
+| `paymentId` | no | one payment entry; without it, every active entry of the order is reversed |
+
+Entries are kept with who, when and why, but no longer count as paid, so the order goes back to bon.
+
+Returns `orderId`, `reversedCount`, `paymentStatus`, `paidRp`, `remainingRp`, `totalBonRp`.
+Codes: 00, 11, 12, 13, 18, 23 (nothing to reverse), 26, 99.
+
+---
 
 ## Import (Unggah) [v1.6]
 
