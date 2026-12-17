@@ -67,7 +67,7 @@ interface ShellValue {
   notifyChanged: () => void;
   chat: AssistantChat;
 }
-const ShellContext = createContext<ShellValue>({ openNewOrder: () => {}, notifyChanged: () => {}, chat: { messages: [], thinking: false, ask: () => {} } });
+const ShellContext = createContext<ShellValue>({ openNewOrder: () => {}, notifyChanged: () => {}, chat: { messages: [], sessionId: null, thinking: false, loading: false, ask: () => {}, open: () => {}, newChat: () => {} } });
 export const useShell = () => useContext(ShellContext);
 
 export function AppShell({ children }: { children: ReactNode }) {

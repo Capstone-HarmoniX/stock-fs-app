@@ -299,6 +299,13 @@ const schemas: Record<string, Schema> = {
     intent: enm(["stok", "penjualan", "pembayaran", "lainnya"]),
     createdAt: dateTime(),
   }),
+  ChatSession: obj({
+    sessionId: uuid(),
+    title: str("Pertanyaan pertama di sesi ini"),
+    messageCount: int(),
+    createdAt: dateTime(),
+    lastMessageAt: dateTime(),
+  }),
   AuditEntry: obj({
     auditId: uuid(),
     entity: enm(["category", "product", "store"]),
@@ -902,6 +909,16 @@ const paths: Record<string, Record<string, unknown>> = {
       security: AUTH,
       parameters: [q("sessionId", uuid(), "Filter sesi"), ...PAGE],
       responses: responses(paged(ref("ChatMessage")), "Data berhasil diambil.", ["12", "13", "18"]),
+    },
+  },
+  "/chat/sessions": {
+    get: {
+      tags: ["AI"],
+      summary: "Daftar sesi chat",
+      description: "Hanya sesi milik user yang login. Sesi yang terakhir aktif lebih dulu; judulnya pertanyaan pertama.",
+      security: AUTH,
+      parameters: [...PAGE],
+      responses: responses(paged(ref("ChatSession")), "Data berhasil diambil.", ["12", "18"]),
     },
   },
   "/audit-log": {

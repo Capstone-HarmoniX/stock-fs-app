@@ -36,6 +36,7 @@ const dashboard = await import("@/app/api/v1/dashboard/summary/route");
 const predictions = await import("@/app/api/v1/predictions/stock/route");
 const chat = await import("@/app/api/v1/chat/route");
 const chatHistory = await import("@/app/api/v1/chat/history/route");
+const chatSessions = await import("@/app/api/v1/chat/sessions/route");
 const audit = await import("@/app/api/v1/audit-log/route");
 const { wipeBusinessData, runSeed } = await import("@/lib/server/seed");
 const { getDb, schema } = await import("@/lib/db");
@@ -668,8 +669,22 @@ describe("AI: predictions & chat", () => {
       const h = await call(chatHistory.GET, { token, query: { sessionId: r.data.sessionId } });
       assert.deepEqual(h.data.items.map((x: { question: string }) => x.question), ["Toko mana yang masih bon?", "Stok apa yang menipis?"]);
 
+      const second = await call(chat.POST, { token, body: { question: "Penjualan minggu ini?" } });
+      assert.notEqual(second.data.sessionId, r.data.sessionId);
+      const list = await call(chatSessions.GET, { token });
+      assert.equal(list.code, "00", list.message);
+      assert.equal(list.data.total, 2);
+      assert.deepEqual(
+        list.data.items.map((x: { sessionId: string; title: string; messageCount: number }) => [x.sessionId, x.title, x.messageCount]),
+        [
+          [second.data.sessionId, "Penjualan minggu ini?", 1],
+          [r.data.sessionId, "Toko mana yang masih bon?", 2],
+        ],
+      );
+
       const other = await tokenFor(await createUser("staff1"));
       assert.equal((await call(chatHistory.GET, { token: other, query: { sessionId: r.data.sessionId } })).code, "13");
+      assert.equal((await call(chatSessions.GET, { token: other })).data.total, 0);
       assert.equal((await call(chat.POST, { token, body: { question: "" } })).code, "11");
     } finally {
       await ai.close();

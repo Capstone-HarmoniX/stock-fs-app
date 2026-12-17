@@ -327,3 +327,33 @@ export async function chatHistory(userId: string, sessionId: string | undefined,
     total: num(total),
   };
 }
+
+/** The signed-in user's conversations, most recently active first, each titled by its first question. */
+export async function chatSessionList(userId: string, page: Page) {
+  const db = getDb();
+  const lastMessageAt = sql<Date>`max(${chatMessages.createdAt})`.mapWith(chatMessages.createdAt);
+  const [rows, [{ total }]] = await Promise.all([
+    db
+      .select({
+        sessionId: chatSessions.id,
+        title: sql<string>`(array_agg(${chatMessages.question} order by ${chatMessages.createdAt}))[1]`,
+        messageCount: count(chatMessages.id),
+        createdAt: chatSessions.createdAt,
+        lastMessageAt,
+      })
+      .from(chatSessions)
+      .innerJoin(chatMessages, eq(chatMessages.sessionId, chatSessions.id))
+      .where(eq(chatSessions.userId, userId))
+      .groupBy(chatSessions.id)
+      .orderBy(desc(lastMessageAt), desc(chatSessions.createdAt))
+      .limit(page.limit)
+      .offset(page.offset),
+    db.select({ total: count() }).from(chatSessions).where(eq(chatSessions.userId, userId)),
+  ]);
+  return {
+    items: rows.map((r) => ({ ...r, createdAt: jakartaIso(r.createdAt), lastMessageAt: jakartaIso(r.lastMessageAt) })),
+    page: page.page,
+    limit: page.limit,
+    total: num(total),
+  };
+}
