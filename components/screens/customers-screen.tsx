@@ -1,10 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { RiAddLine, RiContactsBook2Line, RiSearchLine } from "@remixicon/react";
+import { RiAddLine, RiContactsBook2Line, RiSearchLine, RiUpload2Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { FormDrawer } from "@/components/app/form-drawer";
+import { ImportDrawer } from "@/components/app/import-drawer";
+import { useSession } from "@/components/app/session-guard";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -35,9 +37,11 @@ const columns = col.columns([
 ]);
 
 export function CustomersScreen() {
+  const isOwner = useSession().user.role === "owner";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"aktif" | "arsip">("aktif");
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const { data, loading, error, refresh } = useApi((signal) => listStores({}, signal), []);
   const all = useMemo(() => data?.items ?? [], [data]);
@@ -57,7 +61,14 @@ export function CustomersScreen() {
       <PageHeader
         title="Pelanggan"
         subtitle={`${formatNumber(activeCount)} pelanggan aktif`}
-        actions={<Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Pelanggan</Button>}
+        actions={
+          <>
+            {isOwner ? (
+              <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            ) : null}
+            <Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Pelanggan</Button>
+          </>
+        }
       />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -104,6 +115,7 @@ export function CustomersScreen() {
       )}
 
       <CustomerDrawer isOpen={adding} onOpenChange={setAdding} onSaved={refresh} />
+      <ImportDrawer entity="stores" isOpen={importing} onOpenChange={setImporting} onImported={refresh} />
     </div>
   );
 }

@@ -51,6 +51,7 @@ const ERRORS: Record<string, { http: number; message: string }> = {
   "24": { http: 400, message: "Jumlah bayar melebihi sisa bon." },
   "25": { http: 409, message: "Data punya riwayat, tidak bisa dihapus (arsipkan saja)." },
   "26": { http: 403, message: "Hanya owner yang boleh melakukan ini." },
+  "27": { http: 503, message: "Penyimpanan file tidak tersedia, coba lagi nanti." },
   "99": { http: 500, message: "Kesalahan internal server." },
 };
 
@@ -63,7 +64,7 @@ const STATUS_TEXT: Record<number, string> = {
   415: "Content-Type bukan application/json",
   429: "Kuota layanan AI habis",
   500: "Kesalahan internal server",
-  503: "Layanan AI tidak tersedia",
+  503: "Layanan AI atau penyimpanan file tidak tersedia",
 };
 
 /** Success + error responses. Codes sharing an HTTP status become named examples. */
@@ -758,6 +759,59 @@ const paths: Record<string, Record<string, unknown>> = {
       responses: responses(paged(ref("AuditEntry")), "Data berhasil diambil.", ["12", "13", "18"]),
     },
   },
+  "/import/{entity}/template": {
+    get: {
+      tags: ["Import"],
+      summary: "Unduh template impor (.xlsx / .csv)",
+      description: "Khusus owner. Mengunduh file template impor untuk `products`, `orders`, atau `stores`.",
+      security: AUTH,
+      parameters: [
+        path("entity", "Jenis data: products | orders | stores"),
+        q("format", enm(["xlsx", "csv"]), "Format file template (default xlsx)"),
+      ],
+      responses: {
+        "200": { description: "File template biner (.xlsx atau .csv)" },
+        "400": { description: "Format tidak valid" },
+        "401": { description: "Token tidak valid" },
+        "403": { description: "Hanya owner" },
+        "404": { description: "Entity tidak ditemukan" },
+        "500": { description: "Kesalahan internal server" },
+      },
+    },
+  },
+  "/import/{entity}/uploads": {
+    post: {
+      tags: ["Import"],
+      summary: "Minta tautan unggah file impor",
+      description: "Khusus owner. Kirim file dengan `PUT` ke `uploadUrl` (Cloudflare R2, berlaku 5 menit), lalu panggil preview.",
+      security: AUTH,
+      parameters: [path("entity", "Jenis data: products | orders | stores")],
+      requestBody: body(obj({ fileName: str(undefined, { maxLength: 255 }), sizeBytes: int() }, ["fileName", "sizeBytes"]), { fileName: "stok.xlsx", sizeBytes: 20480 }),
+      responses: responses(obj({ importId: uuid(), uploadUrl: str(), expiresAt: str() }), "Tautan unggah berhasil dibuat.", ["11", "12", "13", "18", "26", "27"], { json: true }),
+    },
+  },
+  "/import/{entity}/preview": {
+    post: {
+      tags: ["Import"],
+      summary: "Pratinjau file impor",
+      description: "Khusus owner. Membaca file dari R2 dan memeriksa tiap baris tanpa menyimpan data usaha.",
+      security: AUTH,
+      parameters: [path("entity", "Jenis data: products | orders | stores")],
+      requestBody: body(obj({ importId: uuid() }, ["importId"]), { importId: "3f2b8c1e-5d4a-4c7b-9e21-0a6f5b7c8d90" }),
+      responses: responses(obj({ importId: uuid(), totalRows: int(), validCount: int(), warningCount: int(), droppedCount: int(), rows: arr({ type: "object" }) }), "Pratinjau data berhasil diproses.", ["11", "12", "13", "18", "21", "26", "27"], { json: true }),
+    },
+  },
+  "/import/{entity}/commit": {
+    post: {
+      tags: ["Import"],
+      summary: "Simpan data impor",
+      description: "Khusus owner. Membaca ulang file yang sudah dipratinjau, memeriksanya lagi, dan menyimpan baris bersih dalam satu transaksi. Hanya bisa sekali per unggahan.",
+      security: AUTH,
+      parameters: [path("entity", "Jenis data: products | orders | stores")],
+      requestBody: body(obj({ importId: uuid() }, ["importId"]), { importId: "3f2b8c1e-5d4a-4c7b-9e21-0a6f5b7c8d90" }),
+      responses: responses(obj({ insertedCount: int(), stockAddedCount: int(), totalAddedDus: int(), skippedCount: int(), message: str() }), "Impor berhasil disimpan.", ["11", "12", "13", "18", "21", "26", "27"], { json: true }),
+    },
+  },
   "/dev/seed": {
     post: {
       tags: ["Dev"],
@@ -810,6 +864,7 @@ export function openApiDocument() {
       { name: "Dashboard" },
       { name: "AI" },
       { name: "Audit" },
+      { name: "Import" },
       { name: "Dev" },
     ],
     security: AUTH,

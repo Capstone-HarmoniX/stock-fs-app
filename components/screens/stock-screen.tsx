@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { RiAddLine, RiBox3Line, RiSearchLine } from "@remixicon/react";
+import { RiAddLine, RiBox3Line, RiSearchLine, RiUpload2Line } from "@remixicon/react";
 import { columnHelper, DataTable } from "@/components/app/data-table";
+import { ImportDrawer } from "@/components/app/import-drawer";
+import { useSession } from "@/components/app/session-guard";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
@@ -36,9 +38,11 @@ const columns = col.columns([
 ]);
 
 export function StockScreen() {
+  const isOwner = useSession().user.role === "owner";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "menipis" | "habis" | "arsip">("all");
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   // Fetch everything once (active + archived), then split client-side (INTEGRATION.md §9.2).
   const { data, loading, error, refresh } = useApi((signal) => listProducts({}, signal), []);
@@ -63,7 +67,14 @@ export function StockScreen() {
       <PageHeader
         title="Stok"
         subtitle={`${formatNumber(active.length)} produk · ${formatDus(total)}`}
-        actions={<Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Produk</Button>}
+        actions={
+          <>
+            {isOwner ? (
+              <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            ) : null}
+            <Button size="small" variant="secondary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>Produk</Button>
+          </>
+        }
       />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -114,6 +125,7 @@ export function StockScreen() {
       )}
 
       <ProductDrawer isOpen={adding} onOpenChange={setAdding} onSaved={refresh} />
+      <ImportDrawer entity="products" isOpen={importing} onOpenChange={setImporting} onImported={refresh} />
     </div>
   );
 }

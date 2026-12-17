@@ -164,7 +164,17 @@ export function DataTable<T extends RowData>({
               const canSort = header.column.getCanSort();
               const dir = header.column.getIsSorted();
               return (
-                <TableColumn key={header.id} id={header.column.id} isRowHeader={i === 0} allowsSorting={canSort} className={cx(meta?.align === "end" && "text-end", meta?.className)}>
+                <TableColumn
+                  key={header.id}
+                  id={header.column.id}
+                  isRowHeader={i === 0}
+                  allowsSorting={canSort}
+                  className={cx(
+                    meta?.align === "end" && "text-end",
+                    canSort && "cursor-pointer select-none transition-colors hover:bg-background-secondary-hover hover:text-text-primary",
+                    meta?.className,
+                  )}
+                >
                   <span className={cx("flex items-center gap-1", meta?.align === "end" && "flex-row-reverse justify-start")}>
                     <table.FlexRender header={header} />
                     {canSort ? (

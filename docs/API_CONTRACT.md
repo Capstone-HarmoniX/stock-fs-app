@@ -52,6 +52,8 @@ Rule for compatibility: nothing in v1.2 is renamed or removed. Additions are **o
 | **23** [v1.3] | Hasil hitung sama dengan stok tercatat | 400 |
 | **24** [v1.3] | Jumlah bayar melebihi sisa bon | 400 |
 | **25** [v1.4] | Data punya riwayat, tidak bisa dihapus (arsipkan saja) | 409 |
+| **26** [v1.6] | Hanya owner yang boleh melakukan ini | 403 |
+| **27** [v1.6] | Penyimpanan file (R2) tidak tersedia | 503 |
 
 AI service codes 14/15 are mapped to **19** (v1.2). AI code 13 (history too short) is handled per product, see 3.13.
 
@@ -367,3 +369,16 @@ Backend decisions (implemented):
 7. Doc fixes: history table says 1.0.0 for a v1.2 file; samples use `P001` while IDs are UUID; §4.2 uses code 12 for HTTP 415.
 8. **[v1.4]** Archive/delete for products and stores (P3–P5, T5–T7) and order edit/revert/reopen (O4–O6), plus code **25**. Delete only when there's no history, otherwise archive. Order edit keeps existing lines' original price. Revert-delivery restores stock in one transaction and leaves the bill alone (it belongs to the order, not the delivery).
 9. **[v1.5]** Store type `toko` / `agen` (4.2): toko pays lunas only, agen may take bon (tempo). Existing stores become toko and keep their open bon.
+
+## Import (Unggah) [v1.6]
+
+Owner only (code 26). `{entity}` is `products`, `stores` or `orders`.
+
+| Endpoint | Request | Returns |
+|---|---|---|
+| `GET /import/{entity}/template` | `format=xlsx\|csv` | file |
+| `POST /import/{entity}/uploads` | `{ fileName, sizeBytes }` (max 5 MB, `.csv` / `.xlsx`) | `importId`, `uploadUrl`, `expiresAt` |
+| `POST /import/{entity}/preview` | `{ importId }` | counts, `previouslyImportedAt`, `rows[]` |
+| `POST /import/{entity}/commit` | `{ importId }` | `insertedCount`, `stockAddedCount`, `totalAddedDus`, `skippedCount`, `message` |
+
+`PUT` the file to `uploadUrl` (Cloudflare R2, valid 5 minutes) before calling preview. Each upload can be saved once; a repeat returns 21. Files are deleted after 90 days.

@@ -52,7 +52,7 @@ export function HomeScreen() {
             onClick={() => setDemoMode((v) => !v)}
             aria-pressed={demoMode}
             className={cx(
-              "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-body-2-medium shadow-card transition-colors",
+              "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-body-2-medium shadow-card transition-colors",
               demoMode
                 ? "border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]"
                 : "border-border-button-default bg-background-primary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",
@@ -71,7 +71,7 @@ export function HomeScreen() {
           type="button"
           onClick={() => setTab("demand")}
           className={cx(
-            "-mb-px flex items-center gap-2 border-b-2 pb-2.5 text-body-2-medium transition-colors",
+            "-mb-px flex cursor-pointer items-center gap-2 border-b-2 pb-2.5 text-body-2-medium transition-colors",
             tab === "demand"
               ? "border-[#2563EB] text-[#2563EB]"
               : "border-transparent text-text-secondary hover:text-text-primary",
@@ -84,7 +84,7 @@ export function HomeScreen() {
           type="button"
           onClick={() => setTab("finance")}
           className={cx(
-            "-mb-px flex items-center gap-2 border-b-2 pb-2.5 text-body-2-medium transition-colors",
+            "-mb-px flex cursor-pointer items-center gap-2 border-b-2 pb-2.5 text-body-2-medium transition-colors",
             tab === "finance"
               ? "border-[#2563EB] text-[#2563EB]"
               : "border-transparent text-text-secondary hover:text-text-primary",
