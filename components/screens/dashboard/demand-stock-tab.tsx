@@ -30,7 +30,7 @@ import {
   getProductOptions,
 } from "@/lib/api/dashboard-v2";
 import { useApi } from "@/lib/api/use-api";
-import { formatNumber, toISODate } from "@/lib/format";
+import { formatDus, formatNumber, toISODate } from "@/lib/format";
 import {
   DashboardChartCard,
   DashboardKpiCard,
@@ -167,29 +167,29 @@ export function DemandStockTab() {
         <DashboardKpiCard
           icon={RiLineChartLine}
           label="Total Permintaan Mingguan"
-          value={summary ? `${formatNumber(summary.totalDemandWeeklyDus)} dus` : "—"}
+          value={summary?.totalDemandWeeklyDus}
+          format={formatDus}
           badge={deltaBadge(summary?.demandDeltaPct)}
         />
         <DashboardKpiCard
           icon={RiSparkling2Line}
           label="Prediksi Minggu Depan"
-          value={
-            summary?.predictedDemandNextWeekDus !== null && summary?.predictedDemandNextWeekDus !== undefined
-              ? `${formatNumber(summary.predictedDemandNextWeekDus)} dus`
-              : "—"
-          }
+          value={summary?.predictedDemandNextWeekDus}
+          format={formatDus}
           badge={deltaBadge(summary?.predictedDeltaPct)}
         />
         <DashboardKpiCard
           icon={RiBox3Line}
           label="Total Stok Gudang"
-          value={summary ? `${formatNumber(summary.totalWarehouseStockDus)} dus` : "—"}
+          value={summary?.totalWarehouseStockDus}
+          format={formatDus}
           badge={summary ? { text: `${summary.totalProductCount} Produk`, tone: "blue" } : null}
         />
         <DashboardKpiCard
           icon={RiAlertLine}
           label="Produk Perlu Restock"
-          value={summary ? `${formatNumber(summary.productsNeedRestock)} produk` : "—"}
+          value={summary?.productsNeedRestock}
+          format={(n) => `${formatNumber(n)} produk`}
         />
       </div>
 

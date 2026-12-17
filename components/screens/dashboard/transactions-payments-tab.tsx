@@ -220,13 +220,15 @@ export function TransactionsPaymentsTab() {
         <DashboardKpiCard
           icon={RiLineChartLine}
           label="Hasil Penjualan 7 Hari Terakhir"
-          value={summary ? formatRupiahShort(summary.salesThisWeekRp) : "—"}
+          value={summary?.salesThisWeekRp}
+          format={formatRupiahShort}
           badge={deltaBadge(summary?.salesDeltaPct)}
         />
         <DashboardKpiCard
           icon={RiSparkling2Line}
           label="Total Bon Belum Lunas"
-          value={summary ? formatRupiahShort(summary.totalReceivablesRp) : "—"}
+          value={summary?.totalReceivablesRp}
+          format={formatRupiahShort}
           badge={summary ? { text: `${summary.unpaidStoreCount} toko`, tone: "amber" } : null}
         />
       </div>

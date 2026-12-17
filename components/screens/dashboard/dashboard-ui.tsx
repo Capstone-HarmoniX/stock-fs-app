@@ -9,6 +9,7 @@ import {
   RiExpandUpDownLine,
   RiSearchLine,
 } from "@remixicon/react";
+import { animate, useReducedMotion } from "motion/react";
 import type { ProductOption } from "@/lib/api/dashboard-v2";
 import { cx } from "@/utils/cx";
 
@@ -28,24 +29,60 @@ const BADGE_CLASSES: Record<KpiBadge["tone"], string> = {
   neutral: "bg-background-secondary-default text-text-secondary",
 };
 
+/** Rolls from the last shown value (0 at first) up to `target`, then holds still. */
+function useCountUp(target: number | null | undefined) {
+  const reduceMotion = useReducedMotion();
+  const [shown, setShown] = useState<number | null>(null);
+  const from = useRef(0);
+
+  useEffect(() => {
+    if (target == null || reduceMotion) return;
+    const whole = Number.isInteger(target);
+    const controls = animate(from.current, target, {
+      duration: 0.9,
+      ease: [0.16, 1, 0.3, 1],
+      onUpdate: (v) => {
+        from.current = v;
+        setShown(whole ? Math.round(v) : v);
+      },
+    });
+    return () => controls.stop();
+  }, [target, reduceMotion]);
+
+  if (target == null) return null;
+  return reduceMotion ? target : (shown ?? 0);
+}
+
 export function DashboardKpiCard({
   icon: Icon,
   label,
   value,
+  format,
   badge,
 }: {
   icon: IconComponent;
   label: string;
-  value: string;
+  value: number | null | undefined;
+  format: (n: number) => string;
   badge?: KpiBadge | null;
 }) {
+  const shown = useCountUp(value);
   return (
     <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card">
       <Icon className="size-5 text-text-secondary" aria-hidden />
       <div className="flex flex-col gap-1">
         <span className="text-body-2-regular text-text-secondary">{label}</span>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-title-2-semibold text-text-primary tabular-nums">{value}</span>
+          <span className="text-title-2-semibold text-text-primary tabular-nums">
+            {value == null || shown == null ? (
+              "—"
+            ) : (
+              <>
+                <span aria-hidden>{format(shown)}</span>
+                <span className="sr-only">{format(value)}</span>
+              </>
+            )}
+          </span>
           {badge ? (
             <span className={cx("inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption-1-medium tabular-nums", BADGE_CLASSES[badge.tone])}>
               <span>{badge.text}</span>
