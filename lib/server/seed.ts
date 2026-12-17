@@ -43,7 +43,7 @@ function rng(seed: number) {
 
 export async function wipeBusinessData() {
   await getDb().execute(sql`
-    truncate table chat_messages, chat_sessions, audit_log, payment_entries, payments,
+    truncate table imports, chat_messages, chat_sessions, audit_log, payment_entries, payments,
       stock_movements, order_items, orders, stores, products, categories restart identity cascade;
     alter sequence store_code_seq restart with 1;`);
 }

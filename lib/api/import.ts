@@ -1,7 +1,6 @@
 "use client";
 
-import { api, ApiError } from "./client";
-import { getSession } from "./session";
+import { api, apiDownload, ApiError } from "./client";
 
 export type ImportEntity = "products" | "orders" | "stores";
 export type PreviewRowStatus = "valid" | "warning" | "dropped";
@@ -15,6 +14,7 @@ export interface ImportPreviewRow {
 }
 
 export interface ImportPreviewData {
+  importId: string;
   entity: ImportEntity;
   fileName: string;
   totalRows: number;
@@ -22,8 +22,8 @@ export interface ImportPreviewData {
   warningCount: number;
   droppedCount: number;
   hasIssues: boolean;
+  previouslyImportedAt: string | null;
   rows: ImportPreviewRow[];
-  cleanRows: Record<string, unknown>[];
 }
 
 export interface ImportCommitData {
@@ -35,48 +35,23 @@ export interface ImportCommitData {
   message: string;
 }
 
+/** Send the file straight to R2, then have the server check it. */
 export async function previewImportFile(entity: ImportEntity, file: File): Promise<ImportPreviewData> {
-  const token = getSession()?.token;
-  const form = new FormData();
-  form.append("file", file);
-
-  let res: Response;
-  try {
-    res = await fetch(`/api/v1/import/${entity}/preview`, {
-      method: "POST",
-      headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      body: form,
-    });
-  } catch {
-    throw new ApiError("99", "Tidak bisa terhubung ke server. Coba lagi.", 0);
-  }
-
-  let body: { responseCode: string; responseMessage: string; data: ImportPreviewData | null };
-  try {
-    body = await res.json();
-  } catch {
-    throw new ApiError("99", "Respons server tidak valid. Coba lagi.", res.status);
-  }
-
-  if (body.responseCode !== "00" || !body.data) {
-    throw new ApiError(body.responseCode, body.responseMessage, res.status);
-  }
-  return body.data;
+  const { importId, uploadUrl } = await api.post<{ importId: string; uploadUrl: string }>(`/import/${entity}/uploads`, {
+    fileName: file.name,
+    sizeBytes: file.size,
+  });
+  const stored = await fetch(uploadUrl, { method: "PUT", body: file }).catch(() => null);
+  if (!stored?.ok) throw new ApiError("27", "File gagal diunggah ke penyimpanan. Coba lagi.", stored?.status ?? 0);
+  return api.post<ImportPreviewData>(`/import/${entity}/preview`, { importId });
 }
 
-export async function commitImportRows(entity: ImportEntity, rows: Record<string, unknown>[]): Promise<ImportCommitData> {
-  return api.post<ImportCommitData>(`/import/${entity}/commit`, { rows });
+export async function commitImport(entity: ImportEntity, importId: string): Promise<ImportCommitData> {
+  return api.post<ImportCommitData>(`/import/${entity}/commit`, { importId });
 }
 
 export async function downloadImportTemplate(entity: ImportEntity, format: "xlsx" | "csv"): Promise<void> {
-  const token = getSession()?.token;
-  const res = await fetch(`/api/v1/import/${entity}/template?format=${format}`, {
-    method: "GET",
-    headers: token ? { authorization: `Bearer ${token}` } : undefined,
-  });
-  if (!res.ok) {
-    throw new ApiError("99", "Gagal mengunduh template.", res.status);
-  }
+  const res = await apiDownload(`/import/${entity}/template`, { format });
   const blob = await res.blob();
   const cd = res.headers.get("content-disposition") ?? "";
   const match = cd.match(/filename="([^"]+)"/);

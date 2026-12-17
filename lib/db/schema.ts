@@ -34,6 +34,9 @@ export const auditAction = pgEnum("audit_action", ["create", "update"]);
 export const chatIntent = pgEnum("chat_intent", ["stok", "penjualan", "pembayaran", "lainnya"]);
 export const chatAnswerType = pgEnum("chat_answer_type", ["data", "no_data", "out_of_scope"]);
 
+export const importEntity = pgEnum("import_entity", ["products", "stores", "orders"]);
+export const importStatus = pgEnum("import_status", ["uploaded", "previewed", "committed"]);
+
 export const storeCodeSeq = pgSequence("store_code_seq");
 
 /* ---------------------------------------------------------------- helpers */
@@ -110,7 +113,7 @@ export const stores = pgTable(
   "stores",
   {
     id: id(),
-    code: text("code").notNull().default(sql`'TOKO-' || lpad(nextval('store_code_seq')::text, 3, '0')`),
+    code: text("code").notNull().default(sql`'TOKO-' || to_char(nextval('store_code_seq'), 'FM999999999000')`),
     name: text("name").notNull(),
     area: text("area").notNull().default(""),
     phone: text("phone"),
@@ -280,6 +283,27 @@ export const chatMessages = pgTable(
   (t) => [
     index("chat_messages_session_idx").on(t.sessionId, t.createdAt),
     check("chat_messages_question_length", sql`length(${t.question}) BETWEEN 1 AND 500`),
+  ],
+);
+
+/** One uploaded spreadsheet. The file lives in R2 for 90 days; this row stays. */
+export const imports = pgTable(
+  "imports",
+  {
+    id: id(),
+    entity: importEntity("entity").notNull(),
+    fileName: text("file_name").notNull(),
+    fileHash: text("file_hash"),
+    status: importStatus("status").notNull().default("uploaded"),
+    result: jsonb("result").$type<{ insertedCount: number; stockAddedCount: number; totalAddedDus: number; skippedCount: number }>(),
+    createdBy: userRef("created_by"),
+    createdAt: createdAt(),
+    committedAt: ts("committed_at"),
+  },
+  (t) => [
+    index("imports_hash_idx").on(t.entity, t.fileHash).where(sql`${t.status} = 'committed'`),
+    check("imports_file_name_length", sql`length(${t.fileName}) BETWEEN 1 AND 255`),
+    check("imports_committed_consistent", sql`(${t.status} = 'committed') = (${t.committedAt} IS NOT NULL)`),
   ],
 );
 

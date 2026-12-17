@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useShell } from "@/components/app/app-shell";
 import { columnHelper, DataTable } from "@/components/app/data-table";
 import { ImportDrawer } from "@/components/app/import-drawer";
+import { useSession } from "@/components/app/session-guard";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/app/ui";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
@@ -36,6 +37,7 @@ const TAB_TO_STATUS: Record<"belum" | "terkirim" | "batal", OrderStatus> = {
 };
 
 export function OrdersScreen() {
+  const isOwner = useSession().user.role === "owner";
   const { openNewOrder } = useShell();
   const router = useRouter();
   const [tab, setTab] = useState<"belum" | "terkirim" | "batal">("belum");
@@ -78,7 +80,9 @@ export function OrdersScreen() {
         subtitle={`${c.belum} menunggu dikirim`}
         actions={
           <>
-            <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            {isOwner ? (
+              <Button size="small" variant="secondary" leadingIcon={RiUpload2Line} onClick={() => setImporting(true)}>Unggah</Button>
+            ) : null}
             <Button size="small" variant="secondary" leadingIcon={RiTruckLine} onClick={() => router.push("/pengiriman")}>Kirim</Button>
             <Button size="small" leadingIcon={RiAddLine} onClick={() => openNewOrder()} className="hidden lg:inline-flex">Pesanan baru</Button>
           </>
