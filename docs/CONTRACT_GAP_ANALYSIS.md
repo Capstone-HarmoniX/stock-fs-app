@@ -1,5 +1,7 @@
 # Gap Analysis — Team Contract v1.2 vs current build
 
+> **Historical.** Compares the team contract with the build before the backend existed. Mentions of Supabase Auth no longer apply; see [`BACKEND.md`](./BACKEND.md).
+
 > **Resolved 2026-11-25:** all recommendations D1–D8 accepted and applied in `API_CONTRACT.md` (v1.3 draft) and `DB_SCHEMA.md` (v3). This file is kept as the record of why.
 
 Compares three things:

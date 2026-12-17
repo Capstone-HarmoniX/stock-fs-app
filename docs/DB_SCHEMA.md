@@ -1,6 +1,6 @@
 # BYN Stock — Database Table Design (DRAFT v3)
 
-Status: **draft v3.3 (2026-12-04: store type toko / agen), synced with** [`API_CONTRACT.md`](./API_CONTRACT.md) v1.5 (team contract v1.2 + Full-Stack additions).
+Status: **draft v3.4 (2026-12-17: own auth, payment reversal, imports), synced with** [`API_CONTRACT.md`](./API_CONTRACT.md) v1.6 (team contract v1.2 + Full-Stack additions).
 Postgres on Supabase, defined in Drizzle (`lib/db/schema.ts`), migrations by `drizzle-kit` in `drizzle/`.
 
 ---
@@ -42,11 +42,13 @@ erDiagram
 
 | Enum | Values | API mapping |
 |---|---|---|
-| `user_role` | `owner`, `staff` | only `owner` in v1 |
+| `user_role` | `owner`, `staff` | `role`; imports and payment reversal are owner only |
 | `movement_type` | `initial`, `in`, `out`, `delivery`, `adjust` | `source`; `type` = `in` if qty > 0 else `out` |
 | `order_status` | `dipesan`, `dikirim`, `dibatalkan` | `status` |
 | `payment_method` | `cash`, `bon` | `paymentMethod` |
 | `store_type` | `toko`, `agen` | store `type` [v1.5] |
+| `import_entity` | `products`, `stores`, `orders` | `{entity}` in `/import/{entity}` |
+| `import_status` | `uploaded`, `previewed`, `committed` | |
 | `audit_entity` | `category`, `product`, `store` | |
 | `audit_action` | `create`, `update` | |
 | `chat_intent` | `stok`, `penjualan`, `pembayaran`, `lainnya` | `intent` |
@@ -65,13 +67,14 @@ Common: `id uuid PK DEFAULT gen_random_uuid()`, timestamps `timestamptz DEFAULT 
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
-| `id` | uuid | no | | PK, FK → `auth.users.id` CASCADE |
+| `id` | uuid | no | `gen_random_uuid()` | PK |
 | `username` | text | no | | `UNIQUE (lower(username))`, `CHECK (username ~ '^[a-z0-9._]{3,50}$')` |
 | `name` | text | no | `''` | |
 | `role` | `user_role` | no | `'owner'` | |
+| `password_hash` | text | yes | | `scrypt$<salt>$<hash>`; without one the user cannot log in |
 | `created_at` / `updated_at` | timestamptz | no | `now()` | |
 
-Login (3.1): `username` → `auth.users.email` via this table → Supabase `signInWithPassword`.
+Login (3.1): look up `username`, compare the password with `password_hash`, then sign our own tokens.
 
 ### 4.2 `categories`
 
@@ -197,6 +200,9 @@ Cancelling an order sets `voided_at`; voided payments are excluded from receivab
 | `paid_date` | date | no | today (Jakarta) | `paidDate` |
 | `created_by` | uuid | yes | | FK → `profiles` SET NULL |
 | `created_at` | timestamptz | no | `now()` | |
+| `reversed_at` | timestamptz | yes | | set when the owner reverses the entry; it then stops counting as paid |
+| `reversed_by` | uuid | yes | | FK → `profiles` |
+| `reverse_reason` | text | yes | | |
 
 Index `(payment_id)`. Overpayment (code 24) blocked in the API (payment row locked) + `BEFORE INSERT` trigger. Inserts on a voided payment are rejected by the trigger.
 
@@ -239,6 +245,22 @@ Index `(user_id, created_at DESC)`.
 
 Index `(session_id, created_at)`. Failed AI calls (code 19) are not stored.
 
+### 4.13 `imports`
+
+One row per uploaded spreadsheet. The file is in R2; this row stays after the file expires.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | no | `gen_random_uuid()` | PK |
+| `entity` | `import_entity` | no | | |
+| `file_name` | text | no | | 1–255 characters |
+| `file_hash` | text | yes | | used to warn about a file that was already imported |
+| `status` | `import_status` | no | `'uploaded'` | |
+| `result` | jsonb | yes | | inserted / stock added / skipped counts |
+| `created_by` | uuid | yes | | FK → `profiles` |
+| `created_at` | timestamptz | no | `now()` | |
+| `committed_at` | timestamptz | yes | | set only when `status = 'committed'` (`CHECK`) |
+
 ---
 
 ## 5. Views
@@ -276,9 +298,9 @@ Plain views; data volume is small.
 ## 7. Security
 
 - DB is reached **only from the server** (route handlers → Drizzle → Supabase pooler `DATABASE_URL`).
-- Route handlers verify `Authorization: Bearer` (Supabase JWT) → code 18 on failure.
+- Route handlers verify `Authorization: Bearer` (our own HS256 JWT) → code 18 on failure.
 - **RLS enabled on every table, no policies**: Supabase's auto REST API exposes nothing.
-- Server-only env: `DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AI_SERVICE_URL`, `AI_SERVICE_API_KEY`. Public: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+- All env vars are server-only: `AUTH_JWT_SECRET`, `DATABASE_URL`, `AI_SERVICE_URL`, `AI_SERVICE_API_KEY`, `R2_*`. Nothing uses `NEXT_PUBLIC_`.
 - Store names never go to the AI service; only `stores.code`.
 
 ---

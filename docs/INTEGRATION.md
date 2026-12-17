@@ -1,5 +1,7 @@
 # FE ↔ API integration guide
 
+> **Historical.** The switch described here is done: the UI uses the API, and `lib/store.tsx`, `lib/seed.ts` and `lib/domain.ts` are gone. For current setup see the [README](../README.md).
+
 For: FE (Davin) · From: Full-Stack (Zaky) · Date: 2026-11-27
 
 This guide explains how to switch the UI from demo data in `localStorage` (`lib/store.tsx` + `lib/seed.ts`) to the real backend under `/api/v1`. For every screen and action it lists which endpoint replaces what, plus references for page guarding. The implementation is yours; nothing in the UI has been changed.
