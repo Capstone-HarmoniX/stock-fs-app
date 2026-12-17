@@ -61,22 +61,9 @@ Supabase hanya dipakai sebagai hosting Postgres. Aplikasi ini **tidak** memakai 
 
 ## Arsitektur
 
-```mermaid
-flowchart LR
-  Browser["Browser<br/>components/screens"]
-  API["Route handler<br/>app/api/v1"]
-  Service["Service<br/>lib/server/services"]
-  DB[("PostgreSQL")]
-  AI["byn-ai-service<br/>FastAPI"]
-  R2[("Cloudflare R2")]
+![Browser memanggil Next.js dan mengunggah file ke Cloudflare R2. Next.js mengakses PostgreSQL, membaca file dari R2, dan memanggil layanan AI di VPS](docs/architecture.png)
 
-  Browser -->|"Bearer token"| API
-  API --> Service
-  Service -->|"Drizzle"| DB
-  Service -->|"X-API-Key"| AI
-  Service -->|"baca file"| R2
-  Browser -->|"unggah via link sementara"| R2
-```
+Komponen, alur penting, keputusan desain, dan risikonya ada di [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 Alur satu request:
 
@@ -417,6 +404,7 @@ Langkah 3 dan 4 memakai koneksi di `.env.local`, jadi pastikan isinya menunjuk k
 
 | Dokumen | Isi |
 |---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Arsitektur sistem, keputusan desain, dan risiko |
 | [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | Kontrak lengkap setiap endpoint |
 | [`docs/DB_SCHEMA.md`](docs/DB_SCHEMA.md) | Rancangan tabel dan alasan keputusannya |
 | [`docs/BACKEND.md`](docs/BACKEND.md) | Arsitektur backend |
