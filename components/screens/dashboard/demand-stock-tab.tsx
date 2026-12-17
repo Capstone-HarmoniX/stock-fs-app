@@ -23,24 +23,18 @@ import {
 } from "recharts";
 import { Spinner } from "@/components/base/spinner/spinner";
 import {
-  DEMO_PRODUCTS,
-  DEMO_STOCK_SUMMARY,
-  getDemoAvailableVsPrediction,
-  getDemoMonthlyDemand,
-  getDemoProductRanking,
-} from "@/lib/api/dashboard-demo";
-import {
   getAvailableVsPredictionV2,
   getMonthlyDemandV2,
   getProductRankingV2,
   getStockSummaryV2,
-  getV2Products,
+  getProductOptions,
 } from "@/lib/api/dashboard-v2";
 import { useApi } from "@/lib/api/use-api";
 import { formatNumber, toISODate } from "@/lib/format";
 import {
   DashboardChartCard,
   DashboardKpiCard,
+  DashboardLoadError,
   DateRangePopover,
   formatShortSlashDate,
   RadioPopover,
@@ -79,7 +73,7 @@ function defaultRange(daysBack: number) {
   return { startDate: toISODate(start), endDate: toISODate(end) };
 }
 
-export function DemandStockTab({ demoMode = false }: { demoMode?: boolean }) {
+export function DemandStockTab() {
   const initialRankRange = useMemo(() => defaultRange(90), []);
   const currentYear = new Date().getFullYear();
 
@@ -95,53 +89,27 @@ export function DemandStockTab({ demoMode = false }: { demoMode?: boolean }) {
   const [horizonWeeks, setHorizonWeeks] = useState<"1" | "2">("1");
   const [sortBy, setSortBy] = useState<"restock_priority" | "predicted_demand">("restock_priority");
 
-  // API calls (skipped when demoMode is active)
-  const productsRes = useApi((s) => (demoMode ? Promise.resolve({ data: DEMO_PRODUCTS }) : getV2Products(s)), [demoMode]);
-  const summaryRes = useApi(
-    (s) =>
-      demoMode
-        ? Promise.resolve({
-            data: DEMO_STOCK_SUMMARY,
-            meta: { weekStart: "2026-12-07", weekEnd: "2026-12-13", timezone: "Asia/Jakarta" },
-          })
-        : getStockSummaryV2(s),
-    [demoMode],
-  );
+  const productsRes = useApi((s) => getProductOptions(s), []);
+  const summaryRes = useApi((s) => getStockSummaryV2(s), []);
   const rankingRes = useApi(
-    (s) =>
-      demoMode
-        ? Promise.resolve({
-            data: getDemoProductRanking(rankSort),
-            meta: { period: "quarter", startDate: rankRange.startDate, endDate: rankRange.endDate, sort: rankSort },
-          })
-        : getProductRankingV2({ startDate: rankRange.startDate, endDate: rankRange.endDate, sort: rankSort, limit: 5 }, s),
-    [demoMode, rankRange.startDate, rankRange.endDate, rankSort],
+    (s) => getProductRankingV2({ startDate: rankRange.startDate, endDate: rankRange.endDate, sort: rankSort, limit: 5 }, s),
+    [rankRange.startDate, rankRange.endDate, rankSort],
   );
   const monthlyRes = useApi(
-    (s) =>
-      demoMode
-        ? Promise.resolve(getDemoMonthlyDemand(demandYear, demandProductId, selectedMonth))
-        : getMonthlyDemandV2({ year: demandYear, productId: demandProductId, month: selectedMonth }, s),
-    [demoMode, demandYear, demandProductId, selectedMonth],
+    (s) => getMonthlyDemandV2({ year: demandYear, productId: demandProductId, month: selectedMonth }, s),
+    [demandYear, demandProductId, selectedMonth],
   );
   const predRes = useApi(
     (s) =>
-      demoMode
-        ? Promise.resolve({
-            data: getDemoAvailableVsPrediction(Number(horizonWeeks) as 1 | 2, sortBy, predProductId),
-            meta: { horizonWeeks: Number(horizonWeeks), sortBy },
-          })
-        : getAvailableVsPredictionV2(
-            {
-              horizonWeeks: Number(horizonWeeks) as 1 | 2,
-              sortBy,
-              limit: 5,
-              productId: predProductId,
-            },
-            s,
-          ),
-    [demoMode, horizonWeeks, sortBy, predProductId],
+      getAvailableVsPredictionV2(
+        { horizonWeeks: Number(horizonWeeks) as 1 | 2, sortBy, limit: 5, productId: predProductId },
+        s,
+      ),
+    [horizonWeeks, sortBy, predProductId],
   );
+  const loadError = [summaryRes, rankingRes, monthlyRes, predRes, productsRes].find((r) => r.error)?.error;
+  const predictionMissing =
+    predRes.data?.data.some((item) => item.predictionStatus === "unavailable") ?? false;
 
   const products = productsRes.data?.data ?? [];
   const summary = summaryRes.data?.data;
@@ -181,7 +149,7 @@ export function DemandStockTab({ demoMode = false }: { demoMode?: boolean }) {
       (predRes.data?.data ?? []).map((item) => ({
         name: item.productName,
         stok: item.availableStockDus,
-        prediksi: item.predictedDemandDus ?? 0,
+        prediksi: item.predictedDemandDus,
       })),
     [predRes.data],
   );
@@ -193,6 +161,7 @@ export function DemandStockTab({ demoMode = false }: { demoMode?: boolean }) {
 
   return (
     <div className="flex flex-col gap-5">
+      {loadError ? <DashboardLoadError message={loadError} /> : null}
       {/* Row 1: 4 KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DashboardKpiCard
@@ -494,7 +463,7 @@ export function DemandStockTab({ demoMode = false }: { demoMode?: boolean }) {
                               <span className="flex items-center gap-1.5">
                                 <span className="size-2 rounded-xs bg-[#3B6EC6]" /> Prediksi
                               </span>
-                              <span className="font-semibold text-text-primary tabular-nums">{formatNumber(pt.prediksi)} dus</span>
+                              <span className="font-semibold text-text-primary tabular-nums">{pt.prediksi === null ? "Belum tersedia" : `${formatNumber(pt.prediksi)} dus`}</span>
                             </div>
                           </div>
                         </div>
@@ -511,6 +480,11 @@ export function DemandStockTab({ demoMode = false }: { demoMode?: boolean }) {
               </ResponsiveContainer>
             )}
           </div>
+          {predictionMissing ? (
+            <p role="status" className="text-center text-caption-1-regular text-text-tertiary">
+              Prediksi belum tersedia karena layanan AI tidak dapat dihubungi.
+            </p>
+          ) : null}
           <div className="flex items-center justify-center gap-5 text-caption-1-regular text-text-secondary">
             <span className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs bg-[#4A90F5]" /> Stok

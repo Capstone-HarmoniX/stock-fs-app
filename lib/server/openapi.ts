@@ -100,6 +100,17 @@ const q = (name: string, schema: Schema, description: string) => ({ name, in: "q
 const path = (name: string, description: string) => ({ name, in: "path", required: true, schema: uuid(), description });
 const PAGE = [q("page", int(undefined, { minimum: 1, default: 1 }), "Nomor halaman"), q("limit", int(undefined, { minimum: 1, maximum: 100, default: 20 }), "Jumlah data per halaman (maks. 100)")];
 
+const RANGE = [
+  { ...q("startDate", date(), "Tanggal mulai (inklusif)"), required: true },
+  { ...q("endDate", date(), "Tanggal akhir (inklusif)"), required: true },
+];
+const STORE_FILTER = q("storeType", enm(["semua", "agen", "toko"]), "Default semua");
+const CHART_LIMIT = q("limit", int(undefined, { minimum: 1, maximum: 100, default: 5 }), "Jumlah produk");
+const FORECAST_NOTE =
+  "Prediksi berasal dari layanan AI (`/predict/stock/weekly`) untuk minggu kalender berikutnya. Jika layanan AI gagal, prediksi bernilai null dan data stok tetap dikirim.";
+const pct = (description: string): Schema => ({ type: ["number", "null"], description });
+const chart = (data: Schema, extra: Record<string, Schema> = {}): Schema => obj({ data, ...extra, meta: { type: "object" } });
+
 const body = (schema: Schema, example: unknown, required = true) => ({
   required,
   content: { "application/json": { schema, example } },
@@ -711,6 +722,156 @@ const paths: Record<string, Record<string, unknown>> = {
         q("category", str(), "Filter kategori produk"),
       ],
       responses: responses(ref("Dashboard"), "Data berhasil diambil.", ["12", "18"]),
+    },
+  },
+  "/dashboard/stock/summary": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Ringkasan permintaan & stok",
+      description: `Permintaan = dus dipesan (tanpa yang dibatalkan) 7 hari terakhir. ${FORECAST_NOTE}`,
+      security: AUTH,
+      responses: responses(
+        chart(
+          obj({
+            totalDemandWeeklyDus: int(),
+            prevWeeklyDemandDus: int(),
+            demandDeltaPct: pct("null jika minggu sebelumnya 0"),
+            predictedDemandNextWeekDus: nullable(int()),
+            predictedDeltaPct: pct("Dibanding totalDemandWeeklyDus"),
+            totalWarehouseStockDus: int(),
+            totalProductCount: int("Produk aktif"),
+            productsNeedRestock: int("Produk aktif dengan stok di bawah minimum"),
+          }),
+        ),
+        "Data berhasil diambil.",
+        ["18"],
+      ),
+    },
+  },
+  "/dashboard/stock/product-ranking": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Ranking penjualan produk",
+      description: "Dus terkirim per produk aktif. `sort=asc` menyertakan produk yang tidak terjual.",
+      security: AUTH,
+      parameters: [...RANGE, q("sort", enm(["asc", "desc"]), "Default desc"), CHART_LIMIT],
+      responses: responses(chart(arr(obj({ productId: uuid(), productName: str(), soldDus: int(), rank: int() }))), "Data berhasil diambil.", ["11", "12", "18"]),
+    },
+  },
+  "/dashboard/stock/monthly-demand-heatmap": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Permintaan per bulan",
+      description: "`weeks` terisi jika `month` dikirim: minggu ke-1 = tanggal 1–7, dan seterusnya.",
+      security: AUTH,
+      parameters: [
+        { ...q("year", int(undefined, { minimum: 2000, maximum: 2100 }), "Tahun"), required: true },
+        q("month", int(undefined, { minimum: 1, maximum: 12 }), "Bulan untuk rincian mingguan"),
+        q("productId", uuid(), "Kosong = semua produk"),
+      ],
+      responses: responses(
+        chart(arr(obj({ month: int(), demandDus: int() })), {
+          weeks: { type: ["array", "null"], items: obj({ week: str(), demandDus: int() }) },
+        }),
+        "Data berhasil diambil.",
+        ["11", "12", "13", "18"],
+      ),
+    },
+  },
+  "/dashboard/stock/available-vs-prediction": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Stok tersedia vs prediksi",
+      description: FORECAST_NOTE,
+      security: AUTH,
+      parameters: [
+        q("horizonWeeks", int(undefined, { minimum: 1, maximum: 2, default: 1 }), "Jumlah minggu"),
+        q("sortBy", enm(["restock_priority", "predicted_demand"]), "Default restock_priority"),
+        q("productId", uuid(), "Satu produk saja"),
+        CHART_LIMIT,
+      ],
+      responses: responses(
+        chart(
+          arr(
+            obj({
+              productId: uuid(),
+              productName: str(),
+              availableStockDus: int(),
+              predictedDemandDus: nullable(int()),
+              minStockDus: int(),
+              deficitDus: int("prediksi + stok minimum - stok"),
+              horizonWeeks: int(),
+              predictionStatus: enm(["available", "unavailable"]),
+            }),
+          ),
+        ),
+        "Data berhasil diambil.",
+        ["12", "13", "18"],
+      ),
+    },
+  },
+  "/dashboard/finance/summary": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Ringkasan penjualan & bon",
+      description: "Penjualan = nilai pesanan terkirim 7 hari terakhir, dibanding 7 hari sebelumnya.",
+      security: AUTH,
+      responses: responses(
+        chart(
+          obj({
+            salesThisWeekRp: rp(),
+            salesPrevWeekRp: rp(),
+            salesDeltaPct: pct("null jika minggu sebelumnya 0"),
+            totalReceivablesRp: rp("Total bon belum lunas"),
+            unpaidStoreCount: int(),
+          }),
+        ),
+        "Data berhasil diambil.",
+        ["18"],
+      ),
+    },
+  },
+  "/dashboard/finance/sales-trend": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Tren penjualan bulanan",
+      security: AUTH,
+      parameters: [...RANGE, STORE_FILTER],
+      responses: responses(chart(arr(obj({ month: str(undefined, { example: "2026-12" }), salesRp: rp() }))), "Data berhasil diambil.", ["11", "12", "18"]),
+    },
+  },
+  "/dashboard/finance/payment-methods": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Transaksi cash vs bon",
+      description: "Berdasarkan tanggal pesan, tanpa pesanan yang dibatalkan. Periode kosong bernilai 0.",
+      security: AUTH,
+      parameters: [...RANGE, STORE_FILTER, q("groupBy", enm(["day", "week", "month"]), "Default month")],
+      responses: responses(
+        chart(arr(obj({ period: date("Hari pertama periode"), cashAmountRp: rp(), bonAmountRp: rp(), cashCount: int(), bonCount: int() }))),
+        "Data berhasil diambil.",
+        ["11", "12", "18"],
+      ),
+    },
+  },
+  "/dashboard/finance/receivables/aging": {
+    get: {
+      tags: ["Dashboard"],
+      summary: "Umur bon belum lunas",
+      description: "Umur dihitung dari tanggal pesan, sama dengan daftar bon. `topStores` terisi jika `bucketFilter` dikirim.",
+      security: AUTH,
+      parameters: [
+        q("startDate", date(), "Tanggal pesan mulai"),
+        q("endDate", date(), "Tanggal pesan akhir"),
+        q("bucketFilter", enm(["0-7", "8-14", "15+"]), "Kelompok umur (hari)"),
+      ],
+      responses: responses(
+        chart(arr(obj({ bucket: enm(["0-7", "8-14", "15+"]), receivableRp: rp(), paymentCount: int() })), {
+          topStores: { type: ["array", "null"], items: obj({ storeId: uuid(), storeName: str(), bonCount: int(), receivableRp: rp() }) },
+        }),
+        "Data berhasil diambil.",
+        ["12", "18"],
+      ),
     },
   },
   "/predictions/stock": {
