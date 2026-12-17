@@ -1,31 +1,16 @@
+import Image from "next/image";
 import { cx } from "@/utils/cx";
 
-/** Three stacked cartons: the warehouse's stock, counted in dus. */
-export function CartonsGlyph({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-      <rect x="7.75" y="3.5" width="8.5" height="7.75" rx="1.25" />
-      <path d="M12 3.5v2.75" />
-      <rect x="3" y="12.25" width="8.5" height="7.75" rx="1.25" />
-      <path d="M7.25 12.25V15" />
-      <rect x="12.5" y="12.25" width="8.5" height="7.75" rx="1.25" />
-      <path d="M16.75 12.25V15" />
-    </svg>
-  );
-}
-
 const TILE = {
-  sm: "size-9 rounded-xl [&_svg]:size-5",
-  md: "size-12 rounded-2xl [&_svg]:size-7",
-  lg: "size-14 rounded-2xl [&_svg]:size-8",
+  sm: { className: "size-10 rounded-xl", px: 40 },
+  md: { className: "size-14 rounded-2xl", px: 56 },
+  lg: { className: "size-28 rounded-3xl", px: 112 },
 };
 
+/** The white tile is baked into the image so the black emblem stays visible in dark mode. */
 export function BrandMark({ size = "sm", className }: { size?: keyof typeof TILE; className?: string }) {
-  return (
-    <span className={cx("flex shrink-0 items-center justify-center bg-accent-600 text-text-white shadow-sm", TILE[size], className)}>
-      <CartonsGlyph />
-    </span>
-  );
+  const { className: tile, px } = TILE[size];
+  return <Image src="/brand/byn-logo.webp" alt="" width={px} height={px} loading="eager" className={cx("shrink-0", tile, className)} />;
 }
 
 export function Brand({ size = "sm", className }: { size?: keyof typeof TILE; className?: string }) {
