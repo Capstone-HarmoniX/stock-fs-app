@@ -348,3 +348,11 @@ export function formatShortSlashDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split("-");
   return `${d}/${m}/${y}`;
 }
+
+export function DashboardLoadError({ message }: { message: string }) {
+  return (
+    <p role="alert" className="rounded-xl bg-background-tertiary-error px-3 py-2 text-body-2-medium text-text-error-primary">
+      Sebagian data dashboard gagal dimuat: {message}
+    </p>
+  );
+}

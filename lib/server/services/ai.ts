@@ -134,6 +134,42 @@ export async function predictStock(ctx: Ctx, horizonDays: number, category?: str
   };
 }
 
+const MAX_PRODUCTS_PER_CALL = 50;
+
+interface WeeklyForecastInput {
+  /** Last complete Sunday of the history. */
+  historyWeekEnd: string;
+  /** Monday the forecast starts on. */
+  forecastWeekStart: string;
+  horizonWeeks: 1 | 2;
+  /** Dus ordered per week, oldest first. */
+  products: { productId: string; weeklyDemandDus: number[] }[];
+}
+
+/** Weekly demand per product from the AI service. Null when it fails or leaves
+    a product out, so the dashboard can still show the database numbers. */
+export async function forecastWeekly({ products: list, ...weeks }: WeeklyForecastInput): Promise<Map<string, number> | null> {
+  const batches = Array.from({ length: Math.ceil(list.length / MAX_PRODUCTS_PER_CALL) }, (_, i) =>
+    list.slice(i * MAX_PRODUCTS_PER_CALL, (i + 1) * MAX_PRODUCTS_PER_CALL),
+  );
+  try {
+    const results = await Promise.all(
+      batches.map((batch) =>
+        callAi<{ predictions: { productId: string; predictedDemandDus: number }[] }>(
+          "api/v1/predict/stock/weekly",
+          { ...weeks, products: batch },
+          15_000,
+        ),
+      ),
+    );
+    const demand = new Map(results.flatMap((r) => r.predictions.map((p) => [p.productId, p.predictedDemandDus])));
+    return list.every((p) => demand.has(p.productId)) ? demand : null;
+  } catch (err) {
+    if (err instanceof ApiError || err instanceof AiInsufficientHistory) return null;
+    throw err;
+  }
+}
+
 /* ------------------------------------------------------------------- chat */
 
 const INTENTS = ["stok", "penjualan", "pembayaran", "lainnya"] as const;

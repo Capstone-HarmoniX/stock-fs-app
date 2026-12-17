@@ -19,12 +19,6 @@ import {
 } from "recharts";
 import { Spinner } from "@/components/base/spinner/spinner";
 import {
-  DEMO_FINANCE_SUMMARY,
-  getDemoPaymentMethods,
-  getDemoReceivablesAging,
-  getDemoSalesTrend,
-} from "@/lib/api/dashboard-demo";
-import {
   getFinanceSummaryV2,
   getPaymentMethodsV2,
   getReceivablesAgingV2,
@@ -36,6 +30,7 @@ import { cx } from "@/utils/cx";
 import {
   DashboardChartCard,
   DashboardKpiCard,
+  DashboardLoadError,
   DateRangePopover,
   formatShortSlashDate,
   RadioPopover,
@@ -109,7 +104,7 @@ function formatDaySlash(iso: string): string {
   return `${Number(parts[2])}/${Number(parts[1])}`;
 }
 
-export function TransactionsPaymentsTab({ demoMode = false }: { demoMode?: boolean }) {
+export function TransactionsPaymentsTab() {
   const currentYear = new Date().getFullYear();
   const initial90 = useMemo(() => defaultRange(90), []);
   const initial7 = useMemo(() => defaultRange(6), []);
@@ -125,67 +120,33 @@ export function TransactionsPaymentsTab({ demoMode = false }: { demoMode?: boole
   const [payStoreType, setPayStoreType] = useState<"semua" | "agen" | "toko">("semua");
   const [payRange, setPayRange] = useState(initial7);
 
-  // API calls (skipped when demoMode is active)
-  const summaryRes = useApi(
-    (s) =>
-      demoMode
-        ? Promise.resolve({
-            data: DEMO_FINANCE_SUMMARY,
-            meta: { weekStart: "2026-12-07", weekEnd: "2026-12-13", timezone: "Asia/Jakarta" },
-          })
-        : getFinanceSummaryV2(s),
-    [demoMode],
-  );
+  const summaryRes = useApi((s) => getFinanceSummaryV2(s), []);
   const trendRes = useApi(
     (s) =>
-      demoMode
-        ? Promise.resolve({
-            data: getDemoSalesTrend(trendYear, trendStoreType),
-            meta: { startDate: `${trendYear}-01-01`, endDate: `${trendYear}-12-31`, storeType: trendStoreType },
-          })
-        : getSalesTrendV2(
-            {
-              startDate: `${trendYear}-01-01`,
-              endDate: `${trendYear}-12-31`,
-              storeType: trendStoreType,
-            },
-            s,
-          ),
-    [demoMode, trendYear, trendStoreType],
+      getSalesTrendV2({ startDate: `${trendYear}-01-01`, endDate: `${trendYear}-12-31`, storeType: trendStoreType }, s),
+    [trendYear, trendStoreType],
   );
   const agingRes = useApi(
     (s) =>
-      demoMode
-        ? Promise.resolve(getDemoReceivablesAging(agingFilter))
-        : getReceivablesAgingV2(
-            {
-              startDate: agingRange.startDate,
-              endDate: agingRange.endDate,
-              ageBuckets: "0-7,8-14,15+",
-              bucketFilter: agingFilter === "semua" ? undefined : agingFilter,
-            },
-            s,
-          ),
-    [demoMode, agingRange.startDate, agingRange.endDate, agingFilter],
+      getReceivablesAgingV2(
+        {
+          startDate: agingRange.startDate,
+          endDate: agingRange.endDate,
+          bucketFilter: agingFilter === "semua" ? undefined : agingFilter,
+        },
+        s,
+      ),
+    [agingRange.startDate, agingRange.endDate, agingFilter],
   );
   const payRes = useApi(
     (s) =>
-      demoMode
-        ? Promise.resolve({
-            data: getDemoPaymentMethods(payGroupBy, payStoreType),
-            meta: { startDate: payRange.startDate, endDate: payRange.endDate, storeType: payStoreType, groupBy: payGroupBy },
-          })
-        : getPaymentMethodsV2(
-            {
-              startDate: payRange.startDate,
-              endDate: payRange.endDate,
-              storeType: payStoreType,
-              groupBy: payGroupBy,
-            },
-            s,
-          ),
-    [demoMode, payRange.startDate, payRange.endDate, payStoreType, payGroupBy],
+      getPaymentMethodsV2(
+        { startDate: payRange.startDate, endDate: payRange.endDate, storeType: payStoreType, groupBy: payGroupBy },
+        s,
+      ),
+    [payRange.startDate, payRange.endDate, payStoreType, payGroupBy],
   );
+  const loadError = [summaryRes, trendRes, agingRes, payRes].find((r) => r.error)?.error;
 
   const summary = summaryRes.data?.data;
 
@@ -253,6 +214,7 @@ export function TransactionsPaymentsTab({ demoMode = false }: { demoMode?: boole
 
   return (
     <div className="flex flex-col gap-5">
+      {loadError ? <DashboardLoadError message={loadError} /> : null}
       {/* Row 1: 2 KPI Cards (occupying left half of 4-col grid like Photo 4) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DashboardKpiCard

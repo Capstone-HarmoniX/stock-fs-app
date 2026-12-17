@@ -223,6 +223,25 @@ v1.2 fields: `totalOrders`, `totalSoldDus`, `totalBonRp`, `lowStockCount`, `sale
 
 Also returns the resolved `from` / `to`. Sales = orders delivered in the period (cancelled excluded). Codes: 00, 12, 18, 99.
 
+### 3.12b Dashboard charts
+Same paths as the FastAPI dashboard template, served by Next.js from the database. FastAPI only supplies the forecast (`POST /predict/stock/weekly`). Each returns `data: { data, meta }`.
+
+| Endpoint | Query |
+|---|---|
+| `GET /dashboard/stock/summary` | |
+| `GET /dashboard/stock/product-ranking` | `startDate` *, `endDate` *, `sort`, `limit` |
+| `GET /dashboard/stock/monthly-demand-heatmap` | `year` *, `month`, `productId` |
+| `GET /dashboard/stock/available-vs-prediction` | `horizonWeeks` 1–2, `sortBy`, `productId`, `limit` |
+| `GET /dashboard/finance/summary` | |
+| `GET /dashboard/finance/sales-trend` | `startDate` *, `endDate` *, `storeType` |
+| `GET /dashboard/finance/payment-methods` | `startDate` *, `endDate` *, `storeType`, `groupBy` |
+| `GET /dashboard/finance/receivables/aging` | `startDate`, `endDate`, `bucketFilter` |
+
+- Demand = dus ordered by `orderDate`, cancelled excluded. Sales = delivered orders by `deliveredDate`.
+- "This week" = the last 7 days, compared with the 7 days before. A delta is `null` when the earlier value is 0.
+- Forecast input = the last four complete Monday–Sunday weeks; the forecast starts next Monday. If the AI service fails, the prediction is `null` (`predictionStatus: "unavailable"`) and the rest is still returned with code 00.
+- Bon age counts from `orderDate`, as in 3.11.
+
 ### 3.13 `GET /predictions/stock`
 Query: `horizonDays` 1–30 (default 7), `category`.
 Backend builds `salesHistory` per product from daily delivered dus and calls AI 4.2 (timeout 15 s).

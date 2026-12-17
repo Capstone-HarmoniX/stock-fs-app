@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { RiBox3Line, RiDatabase2Line, RiMoneyDollarCircleLine } from "@remixicon/react";
+import { RiBox3Line, RiMoneyDollarCircleLine } from "@remixicon/react";
 import { ThemeSwitch } from "@/components/app/theme-switch";
 import { formatDate } from "@/lib/format";
 import { cx } from "@/utils/cx";
@@ -12,7 +12,6 @@ type DashboardTab = "demand" | "finance";
 
 export function HomeScreen() {
   const [tab, setTab] = useState<DashboardTab>("demand");
-  const [demoMode, setDemoMode] = useState(false);
 
   const greeting = (() => {
     const h = new Date().getHours();
@@ -47,20 +46,6 @@ export function HomeScreen() {
           <p className="text-body-2-regular text-text-secondary">{description}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDemoMode((v) => !v)}
-            aria-pressed={demoMode}
-            className={cx(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-body-2-medium shadow-card transition-colors",
-              demoMode
-                ? "border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]"
-                : "border-border-button-default bg-background-primary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",
-            )}
-          >
-            <RiDatabase2Line className="size-4" aria-hidden />
-            <span>{demoMode ? "Data Demo: Aktif" : "Data Demo"}</span>
-          </button>
           <ThemeSwitch className="lg:hidden" />
         </div>
       </header>
@@ -96,7 +81,7 @@ export function HomeScreen() {
       </nav>
 
       {/* Active Tab Content */}
-      {tab === "demand" ? <DemandStockTab demoMode={demoMode} /> : <TransactionsPaymentsTab demoMode={demoMode} />}
+      {tab === "demand" ? <DemandStockTab /> : <TransactionsPaymentsTab />}
     </div>
   );
 }
