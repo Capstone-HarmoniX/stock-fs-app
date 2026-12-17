@@ -22,10 +22,22 @@ export interface ChatMessage {
   createdAt: string;
 }
 
-export function getChatHistory(sessionId: string, signal?: AbortSignal) {
+export function getChatHistory(sessionId: string, page = 1, signal?: AbortSignal) {
   return api.get<{ items: ChatMessage[]; page: number; limit: number; total: number }>(
     "/chat/history",
-    { sessionId, limit: 50 },
+    { sessionId, page, limit: 100 },
     signal,
   );
+}
+
+export interface ChatSession {
+  sessionId: string;
+  title: string;
+  messageCount: number;
+  createdAt: string;
+  lastMessageAt: string;
+}
+
+export function getChatSessions(signal?: AbortSignal) {
+  return api.get<{ items: ChatSession[]; page: number; limit: number; total: number }>("/chat/sessions", { limit: 50 }, signal);
 }
