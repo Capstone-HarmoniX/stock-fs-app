@@ -85,6 +85,8 @@ Alur satu request:
 
 ## Menjalankan di komputer sendiri
 
+Bagian ini adalah versi ringkas. Untuk panduan lengkap dengan hasil yang diharapkan di tiap langkah, cara menjalankan layanan AI, dan solusi masalah, buka [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+
 ### Yang dibutuhkan
 
 - Node.js 22 atau lebih baru, beserta npm
@@ -413,6 +415,7 @@ Langkah 3 dan 4 memakai koneksi di `.env.local`, jadi pastikan isinya menunjuk k
 
 | Dokumen | Isi |
 |---|---|
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Instalasi dan cara menjalankan di komputer sendiri |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Arsitektur sistem, keputusan desain, dan risiko |
 | [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | Kontrak lengkap setiap endpoint |
 | [`docs/DB_SCHEMA.md`](docs/DB_SCHEMA.md) | Rancangan tabel dan alasan keputusannya |
