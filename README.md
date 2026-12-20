@@ -11,6 +11,7 @@ Proyek capstone tim HarmoniX (A26-CS018). Repo ini berisi **frontend dan backend
 
 ## Daftar isi
 
+- [Akun uji untuk tim Asah](#akun-uji-untuk-tim-asah)
 - [Fitur](#fitur)
 - [Teknologi](#teknologi)
 - [Arsitektur](#arsitektur)
@@ -26,6 +27,14 @@ Proyek capstone tim HarmoniX (A26-CS018). Repo ini berisi **frontend dan backend
 - [Deploy](#deploy)
 - [Masalah umum](#masalah-umum)
 - [Dokumentasi lain](#dokumentasi-lain)
+
+## Akun uji untuk tim Asah
+
+Aplikasi bisa langsung dicoba di <https://www.byncorp.web.id> tanpa instalasi. Login dengan akun berikut:
+
+| Username | Password | Peran |
+|---|---|---|
+| `owner` | `localbynpwd` | owner (akses ke semua fitur) |
 
 ## Fitur
 
