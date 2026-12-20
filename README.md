@@ -11,6 +11,7 @@ Proyek capstone tim HarmoniX (A26-CS018). Repo ini berisi **frontend dan backend
 
 ## Daftar isi
 
+- [Akun uji untuk tim Asah](#akun-uji-untuk-tim-asah)
 - [Fitur](#fitur)
 - [Teknologi](#teknologi)
 - [Arsitektur](#arsitektur)
@@ -26,6 +27,14 @@ Proyek capstone tim HarmoniX (A26-CS018). Repo ini berisi **frontend dan backend
 - [Deploy](#deploy)
 - [Masalah umum](#masalah-umum)
 - [Dokumentasi lain](#dokumentasi-lain)
+
+## Akun uji untuk tim Asah
+
+Aplikasi bisa langsung dicoba di <https://www.byncorp.web.id> tanpa instalasi. Login dengan akun berikut:
+
+| Username | Password | Peran |
+|---|---|---|
+| `owner` | `localbynpwd` | owner (akses ke semua fitur) |
 
 ## Fitur
 
@@ -75,6 +84,8 @@ Alur satu request:
 **Pengamanan halaman.** `proxy.ts` mengarahkan pengguna yang belum login ke `/login` berdasarkan cookie `byn_session`. Cookie itu hanya penanda dan tidak berisi token. Pengamanan sebenarnya ada di API, yang memeriksa token di setiap request.
 
 ## Menjalankan di komputer sendiri
+
+Bagian ini adalah versi ringkas. Untuk panduan lengkap dengan hasil yang diharapkan di tiap langkah, cara menjalankan layanan AI, dan solusi masalah, buka [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 ### Yang dibutuhkan
 
@@ -404,6 +415,7 @@ Langkah 3 dan 4 memakai koneksi di `.env.local`, jadi pastikan isinya menunjuk k
 
 | Dokumen | Isi |
 |---|---|
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Instalasi dan cara menjalankan di komputer sendiri |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Arsitektur sistem, keputusan desain, dan risiko |
 | [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | Kontrak lengkap setiap endpoint |
 | [`docs/DB_SCHEMA.md`](docs/DB_SCHEMA.md) | Rancangan tabel dan alasan keputusannya |
